@@ -1,0 +1,2659 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  Compass, Trophy, Coins, Star, Volume2, VolumeX, Map as MapIcon,
+  Home, Award, CheckCircle2, Lock, Play, ArrowRight, RotateCcw,
+  Sparkles, ShieldAlert, HelpCircle, Users, Briefcase, GraduationCap,
+  Building2, Scale, ChevronRight, ChevronLeft, BookOpen, MessageSquare,
+  Check, X, UserCheck, Share2, Layers, Lightbulb, Flame
+} from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  signInAnonymously,
+  signInWithCustomToken,
+  onAuthStateChanged
+} from 'firebase/auth';
+import {
+  getFirestore,
+  doc,
+  setDoc,
+  onSnapshot
+} from 'firebase/firestore';
+
+// ============================================================================
+// KONFIGURASI FIREBASE (TERINTEGRASI DENGAN LINGKUNGAN)
+// ============================================================================
+let db = null;
+let auth = null;
+let appId = 'ecoquest-default-app';
+
+try {
+  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+    const firebaseConfig = JSON.parse(__firebase_config);
+    const app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+    appId = typeof __app_id !== 'undefined' ? __app_id : 'ecoquest-default-app';
+  }
+} catch (err) {
+  console.warn('Firebase berjalan dalam mode fallback memori:', err);
+}
+
+// ============================================================================
+// SOUND ENGINE (WEB AUDIO API - TANPA ASET EKSTERNAL)
+// ============================================================================
+class SoundEffects {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+  }
+
+  init() {
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+  }
+
+  playTone(freq, type = 'sine', duration = 0.15, vol = 0.12, delay = 0) {
+    if (!this.enabled) return;
+    try {
+      this.init();
+      if (!this.ctx) return;
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, this.ctx.currentTime + delay);
+
+      gain.gain.setValueAtTime(0.001, this.ctx.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(vol, this.ctx.currentTime + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + delay + duration);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(this.ctx.currentTime + delay);
+      osc.stop(this.ctx.currentTime + delay + duration + 0.02);
+    } catch (e) {
+      // Abaikan jika browser memblokir autoplay sebelum interaksi
+    }
+  }
+
+  click() {
+    this.playTone(520, 'triangle', 0.08, 0.08);
+  }
+
+  coin() {
+    this.playTone(987.77, 'sine', 0.1, 0.12, 0);
+    this.playTone(1318.51, 'sine', 0.22, 0.12, 0.08);
+  }
+
+  success() {
+    this.playTone(523.25, 'triangle', 0.12, 0.14, 0);
+    this.playTone(659.25, 'triangle', 0.12, 0.14, 0.09);
+    this.playTone(783.99, 'triangle', 0.25, 0.16, 0.18);
+  }
+
+  error() {
+    this.playTone(240, 'sawtooth', 0.18, 0.1, 0);
+    this.playTone(185, 'sawtooth', 0.24, 0.1, 0.12);
+  }
+
+  fanfare() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, i) => {
+      this.playTone(n, 'triangle', 0.22, 0.15, i * 0.11);
+    });
+  }
+}
+
+const sfx = new SoundEffects();
+
+// ============================================================================
+// KOMPONEN ILUSTRASI 3D KARTUN ORISINAL (SVG DENGAN SHADING & DEPTH)
+// ============================================================================
+
+/**
+ * Maskot Utama ECO - Penjelajah Muda 3D Kartun dengan 5 Ekspresi
+ */
+const EcoMascot = ({ mood = 'happy', size = 140, className = '' }) => {
+  const getEyes = () => {
+    switch (mood) {
+      case 'thinking':
+        return (
+          <g>
+            <ellipse cx="83" cy="96" rx="6" ry="7" fill="#3D2616" />
+            <circle cx="85" cy="93" r="2.2" fill="#FFFFFF" />
+            <ellipse cx="117" cy="94" rx="6" ry="7" fill="#3D2616" />
+            <circle cx="119" cy="91" r="2.2" fill="#FFFFFF" />
+            <path d="M75 84 Q83 80 91 85" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <path d="M109 82 Q118 76 126 82" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          </g>
+        );
+      case 'surprised':
+        return (
+          <g>
+            <circle cx="83" cy="96" r="8" fill="#FFFFFF" stroke="#3D2616" strokeWidth="2.5" />
+            <circle cx="83" cy="96" r="4.5" fill="#3D2616" />
+            <circle cx="85" cy="94" r="1.8" fill="#FFFFFF" />
+            <circle cx="117" cy="96" r="8" fill="#FFFFFF" stroke="#3D2616" strokeWidth="2.5" />
+            <circle cx="117" cy="96" r="4.5" fill="#3D2616" />
+            <circle cx="119" cy="94" r="1.8" fill="#FFFFFF" />
+            <path d="M74 81 Q83 75 91 81" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <path d="M109 81 Q117 75 126 81" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          </g>
+        );
+      case 'celebrate':
+        return (
+          <g>
+            <path d="M75 97 Q83 87 91 97" stroke="#3D2616" strokeWidth="4" strokeLinecap="round" fill="none" />
+            <path d="M109 97 Q117 87 125 97" stroke="#3D2616" strokeWidth="4" strokeLinecap="round" fill="none" />
+            <path d="M74 84 Q83 78 91 84" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <path d="M109 84 Q117 78 126 84" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          </g>
+        );
+      case 'hint':
+      case 'happy':
+      default:
+        return (
+          <g>
+            <ellipse cx="83" cy="96" rx="6.5" ry="7.5" fill="#3D2616" />
+            <circle cx="85.5" cy="93.5" r="2.5" fill="#FFFFFF" />
+            <ellipse cx="117" cy="96" rx="6.5" ry="7.5" fill="#3D2616" />
+            <circle cx="119.5" cy="93.5" r="2.5" fill="#FFFFFF" />
+            <path d="M75 84 Q83 80 91 84" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <path d="M109 84 Q117 80 125 84" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          </g>
+        );
+    }
+  };
+
+  const getMouth = () => {
+    switch (mood) {
+      case 'thinking':
+        return <path d="M94 114 Q101 111 108 115" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />;
+      case 'surprised':
+        return <ellipse cx="100" cy="115" rx="6" ry="7.5" fill="#D9534F" stroke="#60432F" strokeWidth="2.5" />;
+      case 'celebrate':
+        return (
+          <g>
+            <path d="M87 110 Q100 128 113 110 Z" fill="#D9534F" stroke="#60432F" strokeWidth="2.5" />
+            <path d="M93 118 Q100 124 107 118" fill="#FF8A80" />
+          </g>
+        );
+      case 'hint':
+      case 'happy':
+      default:
+        return <path d="M89 111 Q100 122 111 111" stroke="#60432F" strokeWidth="3.8" strokeLinecap="round" fill="none" />;
+    }
+  };
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 200 210"
+      className={`select-none drop-shadow-[0_12px_16px_rgba(96,67,47,0.28)] ${className}`}
+      aria-label={`Maskot ECO ekspresi ${mood}`}
+    >
+      <defs>
+        <radialGradient id="ecoSkin" cx="38%" cy="32%" r="65%">
+          <stop offset="0%" stopColor="#FFE7CC" />
+          <stop offset="70%" stopColor="#F9C796" />
+          <stop offset="100%" stopColor="#E3A36B" />
+        </radialGradient>
+        <radialGradient id="ecoHat" cx="35%" cy="25%" r="70%">
+          <stop offset="0%" stopColor="#9AD976" />
+          <stop offset="60%" stopColor="#246B45" />
+          <stop offset="100%" stopColor="#16472D" />
+        </radialGradient>
+        <linearGradient id="ecoVest" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FFA756" />
+          <stop offset="100%" stopColor="#D96B27" />
+        </linearGradient>
+        <linearGradient id="ecoShirt" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#8FD16A" />
+          <stop offset="100%" stopColor="#246B45" />
+        </linearGradient>
+        <radialGradient id="coinShine" cx="35%" cy="35%" r="65%">
+          <stop offset="0%" stopColor="#FFF2A6" />
+          <stop offset="65%" stopColor="#FFD45A" />
+          <stop offset="100%" stopColor="#D99B1E" />
+        </radialGradient>
+      </defs>
+
+      {/* Tali Tas Ransel & Gulungan Peta di Belakang */}
+      <g transform="translate(132, 118) rotate(18)">
+        <rect x="0" y="0" width="22" height="54" rx="8" fill="#FFF3D8" stroke="#60432F" strokeWidth="3" />
+        <rect x="-2" y="18" width="26" height="9" rx="3" fill="#F28C45" stroke="#60432F" strokeWidth="2.5" />
+        <ellipse cx="11" cy="4" rx="9" ry="3.5" fill="#E6CFA3" stroke="#60432F" strokeWidth="2" />
+      </g>
+
+      {/* Badan & Rompi Petualang */}
+      <path
+        d="M58 145 C58 128, 142 128, 142 145 L148 188 C148 196, 52 196, 52 188 Z"
+        fill="url(#ecoShirt)"
+        stroke="#60432F"
+        strokeWidth="3.5"
+      />
+      {/* Rompi Oranye 3D */}
+      <path
+        d="M62 136 L82 136 L86 192 L55 190 Z"
+        fill="url(#ecoVest)"
+        stroke="#60432F"
+        strokeWidth="3"
+      />
+      <path
+        d="M138 136 L118 136 L114 192 L145 190 Z"
+        fill="url(#ecoVest)"
+        stroke="#60432F"
+        strokeWidth="3"
+      />
+      {/* Syal Kuning Hangat */}
+      <path
+        d="M72 132 Q100 148 128 132 Q122 146 100 148 Q78 146 72 132 Z"
+        fill="#FFD45A"
+        stroke="#60432F"
+        strokeWidth="3"
+      />
+      {/* Lencana Koin di Rompi */}
+      <circle cx="127" cy="158" r="8" fill="url(#coinShine)" stroke="#60432F" strokeWidth="2" />
+      <text x="127" y="161.5" textAnchor="middle" fontSize="9" fontWeight="900" fill="#60432F">E</text>
+
+      {/* Tangan Kiri & Kanan Sesuai Ekspresi */}
+      {mood === 'celebrate' ? (
+        <g>
+          <path d="M58 144 Q32 115 44 92" stroke="#F9C796" strokeWidth="14" strokeLinecap="round" fill="none" />
+          <path d="M58 144 Q32 115 44 92" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          <circle cx="44" cy="90" r="9" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+
+          <path d="M142 144 Q168 115 156 92" stroke="#F9C796" strokeWidth="14" strokeLinecap="round" fill="none" />
+          <path d="M142 144 Q168 115 156 92" stroke="#60432F" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          <circle cx="156" cy="90" r="9" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+        </g>
+      ) : mood === 'hint' ? (
+        <g>
+          <path d="M58 148 Q38 164 52 178" stroke="#F9C796" strokeWidth="13" strokeLinecap="round" fill="none" />
+          <circle cx="52" cy="178" r="8.5" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+          {/* Tangan kanan mengangkat ide/petunjuk */}
+          <path d="M142 146 Q168 128 162 106" stroke="#F9C796" strokeWidth="13" strokeLinecap="round" fill="none" />
+          <circle cx="162" cy="105" r="8.5" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+          <circle cx="162" cy="82" r="11" fill="#FFD45A" stroke="#60432F" strokeWidth="2.5" />
+          <text x="162" y="87" textAnchor="middle" fontSize="14" fontWeight="900" fill="#60432F">!</text>
+        </g>
+      ) : (
+        <g>
+          <circle cx="49" cy="166" r="9" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+          <circle cx="151" cy="166" r="9" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+        </g>
+      )}
+
+      {/* Telinga */}
+      <circle cx="58" cy="98" r="10" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+      <circle cx="142" cy="98" r="10" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3" />
+
+      {/* Kepala Bulat 3D */}
+      <rect x="61" y="54" width="78" height="78" rx="36" fill="url(#ecoSkin)" stroke="#60432F" strokeWidth="3.8" />
+
+      {/* Rona Pipi Lucu */}
+      <ellipse cx="75" cy="106" rx="7" ry="4" fill="#F28C45" opacity="0.45" />
+      <ellipse cx="125" cy="106" rx="7" ry="4" fill="#F28C45" opacity="0.45" />
+
+      {/* Rambut Poni Cokelat */}
+      <path
+        d="M63 76 Q75 56 96 68 Q106 54 122 68 Q134 58 138 76"
+        fill="#60432F"
+      />
+
+      {/* Mata & Mulut */}
+      {getEyes()}
+      {getMouth()}
+
+      {/* Topi Petualang Rimba Hijau */}
+      <ellipse cx="100" cy="60" rx="58" ry="14" fill="#1B5436" stroke="#60432F" strokeWidth="3.5" />
+      <path
+        d="M62 58 C62 24, 138 24, 138 58 Z"
+        fill="url(#ecoHat)"
+        stroke="#60432F"
+        strokeWidth="3.5"
+      />
+      {/* Pita Topi Oranye & Daun Kecil */}
+      <path d="M63 52 Q100 60 137 52" stroke="#F28C45" strokeWidth="7" fill="none" />
+      <path
+        d="M128 38 C142 26, 152 34, 140 46 C133 48, 128 43, 128 38 Z"
+        fill="#79B85A"
+        stroke="#60432F"
+        strokeWidth="2.5"
+      />
+    </svg>
+  );
+};
+
+/**
+ * Ilustrasi Pulau Terapung 3D Kartun untuk Peta Dunia & Area
+ */
+const FloatingIslandArt = ({ type = 'pdb', completed = false, locked = false }) => {
+  return (
+    <svg viewBox="0 0 260 190" className="w-full h-40 drop-shadow-[0_14px_18px_rgba(36,107,69,0.25)]">
+      <defs>
+        <linearGradient id={`islandTop-${type}`} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor={type === 'pdb' ? '#9BE170' : type === 'cookie' ? '#FFE27A' : '#79B85A'} />
+          <stop offset="100%" stopColor="#246B45" />
+        </linearGradient>
+        <linearGradient id={`islandRock-${type}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#A6744F" />
+          <stop offset="100%" stopColor="#60432F" />
+        </linearGradient>
+      </defs>
+
+      {/* Awan Lembut Mengambang */}
+      <g opacity="0.85">
+        <ellipse cx="44" cy="40" rx="22" ry="10" fill="#FFFFFF" />
+        <circle cx="36" cy="34" r="10" fill="#FFFFFF" />
+        <circle cx="50" cy="33" r="12" fill="#FFFFFF" />
+
+        <ellipse cx="218" cy="32" rx="20" ry="9" fill="#FFFFFF" />
+        <circle cx="212" cy="27" r="9" fill="#FFFFFF" />
+        <circle cx="224" cy="26" r="10" fill="#FFFFFF" />
+      </g>
+
+      {/* Bagian Bawah Batu Pulau Terapung */}
+      <path
+        d="M42 112 L90 172 Q130 185 170 172 L218 112 Z"
+        fill={`url(#islandRock-${type})`}
+        stroke="#4A3222"
+        strokeWidth="3.5"
+      />
+      {/* Tekstur Batu 3D */}
+      <path d="M84 125 L106 164 L125 135 Z" fill="#7D5438" opacity="0.6" />
+      <path d="M150 128 L164 162 L188 124 Z" fill="#4A3222" opacity="0.45" />
+
+      {/* Daratan Atas Pulau */}
+      <ellipse
+        cx="130"
+        cy="110"
+        rx="92"
+        ry="28"
+        fill={`url(#islandTop-${type})`}
+        stroke="#246B45"
+        strokeWidth="3.5"
+      />
+
+      {/* Bangunan & Ikon Unik Tiap Area */}
+      {type === 'pdb' && (
+        <g>
+          {/* Peti Harta Karun PDB & Pabrik Mini */}
+          <rect x="74" y="68" width="44" height="36" rx="6" fill="#F28C45" stroke="#60432F" strokeWidth="3" />
+          <path d="M72 78 Q96 64 120 78" fill="#FFD45A" stroke="#60432F" strokeWidth="3" />
+          <rect x="91" y="76" width="10" height="12" rx="2" fill="#FFF3D8" stroke="#60432F" strokeWidth="2" />
+          {/* Koin Mengambang */}
+          <circle cx="148" cy="64" r="15" fill="#FFD45A" stroke="#60432F" strokeWidth="3" />
+          <text x="148" y="69" textAnchor="middle" fontSize="13" fontWeight="900" fill="#60432F">PDB</text>
+          {/* Pohon Tropis */}
+          <rect x="176" y="76" width="8" height="26" rx="3" fill="#60432F" />
+          <circle cx="180" cy="70" r="16" fill="#79B85A" stroke="#246B45" strokeWidth="2.5" />
+        </g>
+      )}
+
+      {type === 'cookie' && (
+        <g>
+          {/* Rumah Desa Kartun & Kue Raksasa */}
+          <rect x="72" y="72" width="42" height="32" rx="5" fill="#FFF3D8" stroke="#60432F" strokeWidth="3" />
+          <polygon points="66,74 93,48 120,74" fill="#F28C45" stroke="#60432F" strokeWidth="3" />
+          <rect x="87" y="86" width="12" height="18" rx="2" fill="#60432F" />
+          {/* Kue / Koin Terbagi */}
+          <circle cx="156" cy="78" r="22" fill="#FFD45A" stroke="#60432F" strokeWidth="3" />
+          <line x1="156" y1="56" x2="156" y2="100" stroke="#60432F" strokeWidth="2.5" />
+          <line x1="134" y1="78" x2="178" y2="78" stroke="#60432F" strokeWidth="2.5" />
+          <circle cx="148" cy="70" r="2.5" fill="#60432F" />
+          <circle cx="164" cy="86" r="2.5" fill="#60432F" />
+          <circle cx="164" cy="70" r="2.5" fill="#60432F" />
+        </g>
+      )}
+
+      {type === 'jigsaw' && (
+        <g>
+          {/* Gerbang Hutan Detektif & Kaca Pembesar */}
+          <rect x="74" y="64" width="12" height="40" rx="4" fill="#60432F" />
+          <rect x="116" y="64" width="12" height="40" rx="4" fill="#60432F" />
+          <rect x="68" y="56" width="66" height="14" rx="5" fill="#246B45" stroke="#60432F" strokeWidth="2.5" />
+          {/* Kaca Pembesar 3D */}
+          <circle cx="162" cy="72" r="18" fill="#78C9E8" stroke="#60432F" strokeWidth="4" />
+          <circle cx="157" cy="67" r="5" fill="#FFFFFF" opacity="0.7" />
+          <line x1="175" y1="85" x2="192" y2="102" stroke="#F28C45" strokeWidth="7" strokeLinecap="round" />
+        </g>
+      )}
+
+      {/* Lencana Status di Atas Pulau */}
+      {completed && (
+        <g transform="translate(195, 42)">
+          <circle cx="0" cy="0" r="18" fill="#FFD45A" stroke="#60432F" strokeWidth="3" />
+          <path d="M-7 0 L-2 6 L8 -6" stroke="#246B45" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </g>
+      )}
+      {locked && (
+        <g transform="translate(195, 42)">
+          <circle cx="0" cy="0" r="18" fill="#FFF3D8" stroke="#60432F" strokeWidth="3" />
+          <rect x="-7" y="-2" width="14" height="11" rx="2" fill="#F28C45" stroke="#60432F" strokeWidth="2" />
+          <path d="M-4 -2 V-6 A4 4 0 0 1 4 -6 V-2" stroke="#60432F" strokeWidth="2.5" fill="none" />
+        </g>
+      )}
+    </svg>
+  );
+};
+
+/**
+ * Avatar Penduduk Desa Kartun untuk Game 2 (Simulasi Bagi Kue)
+ */
+const VillagerAvatar = ({ role, color, tokens, maxTokens = 10 }) => {
+  const fillPercent = Math.min(100, Math.round((tokens / maxTokens) * 100));
+  return (
+    <div className="flex flex-col items-center">
+      {/* Karakter 3D Kartun */}
+      <div className="relative mb-2 transition-transform duration-300 hover:scale-105">
+        <svg width="78" height="84" viewBox="0 0 90 96" className="drop-shadow-md">
+          {/* Badan */}
+          <path
+            d="M20 88 C20 66, 70 66, 70 88 Z"
+            fill={color}
+            stroke="#60432F"
+            strokeWidth="3"
+          />
+          {/* Kepala */}
+          <circle cx="45" cy="44" r="22" fill="#FCD1A1" stroke="#60432F" strokeWidth="3" />
+          {/* Topi / Rambut sesuai peran */}
+          {role === 'Petani' && (
+            <g>
+              <ellipse cx="45" cy="27" rx="30" ry="7" fill="#FFD45A" stroke="#60432F" strokeWidth="2.5" />
+              <path d="M27 26 Q45 10 63 26 Z" fill="#F28C45" stroke="#60432F" strokeWidth="2.5" />
+            </g>
+          )}
+          {role === 'Pedagang' && (
+            <path d="M24 34 Q45 14 66 34" fill="#246B45" stroke="#60432F" strokeWidth="3" />
+          )}
+          {role === 'UMKM' && (
+            <rect x="25" y="20" width="40" height="12" rx="6" fill="#F28C45" stroke="#60432F" strokeWidth="2.5" />
+          )}
+          {role === 'Pekerja' && (
+            <path d="M23 34 C23 16, 67 16, 67 34 Z" fill="#78C9E8" stroke="#60432F" strokeWidth="2.5" />
+          )}
+          {role === 'Pelajar' && (
+            <g>
+              <polygon points="45,12 18,24 45,33 72,24" fill="#60432F" />
+              <line x1="68" y1="25" x2="68" y2="38" stroke="#FFD45A" strokeWidth="3" />
+            </g>
+          )}
+          {/* Mata & Senyum */}
+          <circle cx="38" cy="44" r="2.8" fill="#3D2616" />
+          <circle cx="52" cy="44" r="2.8" fill="#3D2616" />
+          {tokens >= 4 ? (
+            <path d="M38 52 Q45 59 52 52" stroke="#60432F" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+          ) : tokens >= 2 ? (
+            <line x1="39" y1="54" x2="51" y2="54" stroke="#60432F" strokeWidth="2.8" strokeLinecap="round" />
+          ) : (
+            <path d="M38 56 Q45 50 52 56" stroke="#60432F" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+          )}
+        </svg>
+      </div>
+
+      {/* Label Peran */}
+      <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#FFF3D8] text-[#60432F] border-2 border-[#60432F]/20 mb-2">
+        {role}
+      </span>
+
+      {/* Tabung Penyimpanan Token Kue 3D */}
+      <div className="w-16 h-28 bg-[#FFF3D8] rounded-2xl border-[3px] border-[#60432F] p-1.5 flex flex-col justify-end relative overflow-hidden shadow-inner">
+        <div
+          className="w-full rounded-xl transition-all duration-500 flex flex-wrap-reverse content-start justify-center gap-0.5 p-0.5"
+          style={{
+            height: `${Math.max(12, fillPercent)}%`,
+            backgroundColor: tokens >= 6 ? '#FFD45A' : tokens >= 3 ? '#79B85A' : '#F28C45'
+          }}
+        >
+          {Array.from({ length: tokens }).map((_, idx) => (
+            <span
+              key={idx}
+              className="w-2.5 h-2.5 rounded-full bg-[#FFF3D8] border border-[#60432F] inline-block animate-bounce"
+              style={{ animationDuration: '1.4s', animationDelay: `${idx * 60}ms` }}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Jumlah & Persentase */}
+      <div className="mt-2 text-center">
+        <div className="text-base font-black text-[#60432F]">{tokens} Token</div>
+        <div className="text-xs font-bold text-[#246B45]">{Math.round((tokens / 20) * 100)}% kue</div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DATASET MATERI PEMBELAJARAN SMA KELAS XI FASE F (AKURAT SECARA KONSEP)
+// ============================================================================
+
+const PDB_CARDS = [
+  {
+    id: 1,
+    text: 'Perusahaan memproduksi sepatu baru di pabrik yang berlokasi di Tangerang, Indonesia.',
+    inPDB: true,
+    category: 'Produksi Domestik',
+    explanation: 'Masuk PDB! Produksi barang akhir baru yang dilakukan di dalam wilayah teritorial Indonesia dihitung dalam PDB tanpa memandang kewarganegaraan pemilik modal.'
+  },
+  {
+    id: 2,
+    text: 'Ibu membeli sayuran segar di pasar tradisional untuk dimasak dan dikonsumsi keluarga.',
+    inPDB: true,
+    category: 'Konsumsi Rumah Tangga (C)',
+    explanation: 'Masuk PDB! Pembelian barang konsumsi akhir oleh rumah tangga merupakan komponen utama pengeluaran konsumsi (C) dalam perhitungan PDB.'
+  },
+  {
+    id: 3,
+    text: 'Pemerintah membangun jembatan penghubung antar-desa menggunakan anggaran negara.',
+    inPDB: true,
+    category: 'Belanja Pemerintah (G)',
+    explanation: 'Masuk PDB! Pembangunan infrastruktur publik merupakan pengeluaran pemerintah (G) untuk menciptakan barang dan jasa baru.'
+  },
+  {
+    id: 4,
+    text: 'Seorang siswa SMA menerima uang saku bulanan dari orang tuanya.',
+    inPDB: false,
+    category: 'Transfer Non-Produksi',
+    explanation: 'Tidak Masuk PDB! Uang saku hanyalah pemindahan dana (transfer) antar-anggota keluarga tanpa ada balas jasa produksi barang atau jasa baru.'
+  },
+  {
+    id: 5,
+    text: 'Perusahaan furnitur di Jepara mengekspor meja kayu jati ke pasar Eropa.',
+    inPDB: true,
+    category: 'Ekspor Netto (X)',
+    explanation: 'Masuk PDB! Barang yang diproduksi di dalam negeri dan dijual ke luar negeri menambah nilai ekspor (X) dalam komponen PDB.'
+  },
+  {
+    id: 6,
+    text: 'Seorang warga membeli mobil bekas keluaran 4 tahun lalu dari tetangganya.',
+    inPDB: false,
+    category: 'Barang Bekas (Secondhand)',
+    explanation: 'Tidak Masuk PDB! Nilai mobil tersebut sudah dihitung saat pertama kali diproduksi 4 tahun lalu. Penjualan ulang hanya memindahkan kepemilikan aset lama.'
+  },
+  {
+    id: 7,
+    text: 'Perusahaan teknologi membangun gedung pabrik perakitan baru di kawasan industri.',
+    inPDB: true,
+    category: 'Investasi Fisik (I)',
+    explanation: 'Masuk PDB! Pembangunan pabrik dan penambahan barang modal baru termasuk dalam Pembentukan Modal Tetap Bruto atau Investasi (I).'
+  },
+  {
+    id: 8,
+    text: 'Seorang warga lanjut usia menerima dana bantuan sosial tunai dari pemerintah.',
+    inPDB: false,
+    category: 'Transfer Payment Pemerintah',
+    explanation: 'Tidak Masuk PDB! Bantuan sosial (transfer payment) adalah redistribusi pendapatan tanpa imbalan produksi barang/jasa saat ini.'
+  },
+  {
+    id: 9,
+    text: 'Pabrik roti membeli tepung terigu sebagai bahan baku untuk diolah menjadi roti siap jual.',
+    inPDB: false,
+    category: 'Barang Antara (Intermediate Goods)',
+    explanation: 'Tidak Dihitung Terpisah! Tepung terigu adalah barang antara yang nilainya sudah tercakup dalam harga jual roti akhir agar tidak terjadi penghitungan ganda (double counting).'
+  },
+  {
+    id: 10,
+    text: 'Seorang warga membayar jasa potong rambut di barbershop langganannya.',
+    inPDB: true,
+    category: 'Jasa Akhir (C)',
+    explanation: 'Masuk PDB! PDB tidak hanya menghitung barang berwujud, tetapi juga nilai jasa akhir yang dihasilkan dan dikonsumsi di dalam negeri.'
+  },
+  {
+    id: 11,
+    text: 'Keluarga makan malam bersama dan membayar tagihan makanan di restoran.',
+    inPDB: true,
+    category: 'Konsumsi Jasa & Makanan (C)',
+    explanation: 'Masuk PDB! Transaksi pembelian makanan siap saji dan layanan restoran merupakan konsumsi akhir rumah tangga.'
+  },
+  {
+    id: 12,
+    text: 'Perusahaan membayar upah dan gaji bulanan kepada para pekerja produksinya.',
+    inPDB: true,
+    category: 'Pendapatan Faktor Produksi',
+    explanation: 'Masuk PDB! Dalam pendekatan pendapatan (Income Approach), balas jasa faktor produksi seperti upah/gaji pekerja dihitung sebagai komponen PDB.'
+  },
+  {
+    id: 13,
+    text: 'Seorang investor membeli saham perusahaan di Bursa Efek Indonesia (pasar sekunder).',
+    inPDB: false,
+    category: 'Transaksi Aset Keuangan',
+    explanation: 'Tidak Masuk PDB! Jual beli saham di bursa efek hanyalah perpindahan kepemilikan surat berharga finansial, bukan penciptaan barang atau jasa riil.'
+  },
+  {
+    id: 14,
+    text: 'Pengrajin lokal menghasilkan set furnitur rotan baru untuk dijual di galeri.',
+    inPDB: true,
+    category: 'Produksi Barang Akhir',
+    explanation: 'Masuk PDB! Penciptaan barang akhir baru di dalam negeri menambah nilai tambah ekonomi nasional (PDB).'
+  },
+  {
+    id: 15,
+    text: 'Pemerintah menyalurkan dana beasiswa pendidikan tunai langsung kepada mahasiswa.',
+    inPDB: false,
+    category: 'Transfer Payment',
+    explanation: 'Tidak Masuk PDB! Pemberian beasiswa tunai merupakan transfer dana sepihak tanpa imbalan produksi barang/jasa secara langsung.'
+  }
+];
+
+const COOKIE_SCENARIOS = [
+  {
+    id: 'A',
+    name: 'Kelompok A (Ketimpangan Tinggi)',
+    subtitle: 'Sebagian besar kue terkonsentrasi pada segelintir warga',
+    distribution: [10, 5, 3, 1, 1],
+    badgeColor: '#F28C45',
+    summary: 'Total tetap 20 token, namun 1 orang menguasai 50% (10 token), sementara 2 warga masing-masing hanya mendapat 5% (1 token).'
+  },
+  {
+    id: 'B',
+    name: 'Kelompok B (Distribusi Merata)',
+    subtitle: 'Setiap anggota desa memperoleh porsi yang setara',
+    distribution: [4, 4, 4, 4, 4],
+    badgeColor: '#246B45',
+    summary: 'Total 20 token terbagi rata: setiap warga memperoleh 4 token (20% per orang). Rasio ketimpangan bernilai nol.'
+  },
+  {
+    id: 'C',
+    name: 'Kelompok C (Ketimpangan Moderat)',
+    subtitle: 'Perbedaan porsi ada, namun tidak seekstrem Kelompok A',
+    distribution: [8, 6, 3, 2, 1],
+    badgeColor: '#78C9E8',
+    summary: 'Total 20 token dengan variasi bertahap: dua warga teratas menguasai 70% token (14 token), dan sisanya berbagi 6 token.'
+  }
+];
+
+const VILLAGERS = [
+  { role: 'Petani', color: '#79B85A' },
+  { role: 'Pedagang', color: '#F28C45' },
+  { role: 'UMKM', color: '#FFD45A' },
+  { role: 'Pekerja', color: '#78C9E8' },
+  { role: 'Pelajar', color: '#9B87F5' }
+];
+
+const COOKIE_REFLECTION_QUESTIONS = [
+  {
+    id: 'q1',
+    question: '1. Kelompok mana yang memiliki pembagian paling merata?',
+    options: ['Kelompok A (10, 5, 3, 1, 1)', 'Kelompok B (4, 4, 4, 4, 4)', 'Kelompok C (8, 6, 3, 2, 1)'],
+    correctIndex: 1,
+    feedback: 'Tepat! Kelompok B membagi 20 token secara merata (masing-masing 4 token atau 20%).'
+  },
+  {
+    id: 'q2',
+    question: '2. Kelompok mana yang memiliki ketimpangan paling besar?',
+    options: ['Kelompok A (10, 5, 3, 1, 1)', 'Kelompok B (4, 4, 4, 4, 4)', 'Kelompok C (8, 6, 3, 2, 1)'],
+    correctIndex: 0,
+    feedback: 'Benar! Pada Kelompok A, jarak antara penerima tertinggi (10 token) dan terendah (1 token) mencapai 9 token.'
+  },
+  {
+    id: 'q3',
+    question: '3. Apakah total kekayaan desa yang sama (20 token) selalu berarti kesejahteraan warga yang sama?',
+    options: [
+      'Ya, karena jumlah total kekayaan desa sama-sama 20 token',
+      'Tidak, karena distribusi yang timpang membuat sebagian warga kekurangan kebutuhan dasar'
+    ],
+    correctIndex: 1,
+    feedback: 'Sangat tepat! Rata-rata pendapatan tinggi tidak menjamin kesejahteraan merata jika distribusinya timpang.'
+  }
+];
+
+const JIGSAW_CASES = [
+  {
+    id: 'case1',
+    code: 'KASUS 1',
+    title: 'Education & Human Resources',
+    subtitle: 'Kualitas Pendidikan & Keterampilan SDM',
+    color: '#246B45',
+    bgLight: '#E8F6EC',
+    story:
+      'Di Desa Lembah Hijau, Raka lulus dari sekolah kejuruan dengan fasilitas laboratorium lengkap dan pelatihan digital, sehingga langsung diterima bekerja sebagai teknisi bergaji layak. Sementara itu, di desa tetangga, Sari terpaksa putus sekolah karena keterbatasan biaya dan minimnya fasilitas belajar, sehingga hanya bekerja serabutan dengan upah harian rendah.',
+    clues: [
+      'Perbedaan kualitas fasilitas sekolah dan akses pelatihan vokasi antar-kelompok masyarakat.',
+      'Keterbatasan keterampilan digital dan teknis membuat produktivitas tenaga kerja rendah.',
+      'Persaingan kerja modern menuntut kualifikasi pendidikan tinggi untuk posisi berupah layak.'
+    ],
+    causes: [
+      { id: 'c1_1', text: 'Akses pendidikan dan pelatihan keterampilan tidak merata' },
+      { id: 'c1_2', text: 'Rendahnya kualifikasi & produktivitas sumber daya manusia' }
+    ],
+    impacts: [
+      { id: 'i1_1', matchCauseId: 'c1_1', text: 'Peluang masuk ke sektor pekerjaan formal berupah tinggi sangat terbatas' },
+      { id: 'i1_2', matchCauseId: 'c1_2', text: 'Terjebak dalam pekerjaan informal berpendapatan rendah antargenerasi' }
+    ],
+    discussionPrompt:
+      'Bagaimana peningkatan akses pendidikan vokasi dan beasiswa keterampilan dapat memutus rantai kesenjangan pendapatan?'
+  },
+  {
+    id: 'case2',
+    code: 'KASUS 2',
+    title: 'Infrastructure & Regional Differences',
+    subtitle: 'Ketimpangan Infrastruktur & Wilayah',
+    color: '#F28C45',
+    bgLight: '#FFF0E5',
+    story:
+      'Petani kopi di Bukit Kabut menghasilkan panen berkualitas tinggi, namun jalan menuju kota rusak parah dan sinyal internet belum menjangkau desa. Akibatnya, biaya angkut membengkak dan mereka terpaksa menjual panen murah kepada tengkulak, berbeda jauh dengan petani di wilayah dataran rendah yang terhubung jalan tol dan lokapasar digital.',
+    clues: [
+      'Jalan penghubung dan transportasi logistik antarwilayah belum merata.',
+      'Kesenjangan infrastruktur internet membatasi akses informasi harga pasar.',
+      'Fasilitas kesehatan dan pendidikan dasar lebih terpusat di wilayah perkotaan.'
+    ],
+    causes: [
+      { id: 'c2_1', text: 'Minimnya jalan transportasi dan logistik di daerah terpencil' },
+      { id: 'c2_2', text: 'Kesenjangan akses jaringan internet dan fasilitas publik' }
+    ],
+    impacts: [
+      { id: 'i2_1', matchCauseId: 'c2_1', text: 'Biaya distribusi hasil panen tinggi sehingga keuntungan produsen lokal tergerus' },
+      { id: 'i2_2', matchCauseId: 'c2_2', text: 'Masyarakat desa sulit menjangkau pasar digital dan layanan dasar berkualitas' }
+    ],
+    discussionPrompt:
+      'Mengapa pembangunan infrastruktur dasar (jalan, listrik, internet) menjadi kunci pemerataan ekonomi antarwilayah?'
+  },
+  {
+    id: 'case3',
+    code: 'KASUS 3',
+    title: 'Capital & Employment Access',
+    subtitle: 'Akses Modal & Kesempatan Kerja',
+    color: '#0284C7',
+    bgLight: '#E6F5FC',
+    story:
+      'Bu Ani memiliki resep keripik pisang yang sangat diminati pembeli, tetapi usahanya sulit berkembang karena tidak memiliki agunan aset untuk meminjam modal di bank. Di sisi lain, perusahaan besar dengan modal kuat mampu membeli mesin otomatis berkapasitas besar dan menguasai rak distribusi utama.',
+    clues: [
+      'Pelaku UMKM sering terhambat persyaratan agunan untuk memperoleh kredit formal.',
+      'Lapangan kerja formal terbatas dibandingkan pertumbuhan jumlah pencari kerja.',
+      'Perbedaan kepemilikan modal awal menentukan skala produksi dan efisiensi usaha.'
+    ],
+    causes: [
+      { id: 'c3_1', text: 'Sulitnya UMKM mengakses pembiayaan modal berbunga rendah' },
+      { id: 'c3_2', text: 'Terbatasnya kesempatan kerja formal dan kepemilikan aset produktif' }
+    ],
+    impacts: [
+      { id: 'i3_1', matchCauseId: 'c3_1', text: 'Usaha kecil sulit meningkatkan skala produksi dan daya saing produk' },
+      { id: 'i3_2', matchCauseId: 'c3_2', text: 'Akumulasi kekayaan terpusat pada pemilik modal besar sementara pekerja bergantung upah minimum' }
+    ],
+    discussionPrompt:
+      'Solusi pembiayaan apa yang dapat membantu UMKM naik kelas tanpa terbebani bunga tinggi?'
+  },
+  {
+    id: 'case4',
+    code: 'KASUS 4',
+    title: 'Policy & Market Structure',
+    subtitle: 'Kebijakan Ekonomi & Struktur Pasar',
+    color: '#7C3AED',
+    bgLight: '#F3EEFF',
+    story:
+      'Di sebuah komoditas pangan penting, hanya dua distributor besar yang menguasai rantai pasok dari hulu ke hilir. Ketika harga pasar naik, distributor menahan stok demi keuntungan maksimal, sementara pedagang kecil tidak memiliki posisi tawar dan kebijakan perlindungan pasar belum berjalan optimal.',
+    clues: [
+      'Struktur pasar oligopoli/monopoli membuat segelintir pelaku mengendalikan harga.',
+      'Kebijakan pajak dan subsidi yang kurang tepat sasaran memperlebar jurang ekonomi.',
+      'Pelaku usaha kecil kalah daya tawar dalam rantai distribusi pasar.'
+    ],
+    causes: [
+      { id: 'c4_1', text: 'Konsentrasi kekuatan pasar pada segelintir pelaku usaha dominan' },
+      { id: 'c4_2', text: 'Kebijakan fiskal dan perlindungan persaingan usaha belum optimal' }
+    ],
+    impacts: [
+      { id: 'i4_1', matchCauseId: 'c4_1', text: 'Harga barang dikendalikan pihak dominan sehingga merugikan konsumen dan produsen kecil' },
+      { id: 'i4_2', matchCauseId: 'c4_2', text: 'Distribusi nilai tambah ekonomi mengalir tidak seimbang ke kelompok atas' }
+    ],
+    discussionPrompt:
+      'Bagaimana peran kebijakan pajak progresif, subsidi tepat sasaran, dan pengawasan persaingan usaha dalam menekan kesenjangan?'
+  }
+];
+
+const BADGES_CONFIG = [
+  {
+    id: 'pdb_explorer',
+    name: 'PDB Explorer',
+    desc: 'Menyelesaikan misi memilah transaksi di PDB Treasure Valley',
+    icon: Compass,
+    color: '#246B45',
+    bg: '#E8F6EC'
+  },
+  {
+    id: 'distribution_master',
+    name: 'Distribution Master',
+    desc: 'Menuntaskan eksperimen dan refleksi di Cookie Distribution Village',
+    icon: Scale,
+    color: '#F28C45',
+    bg: '#FFF0E5'
+  },
+  {
+    id: 'economic_detective',
+    name: 'Economic Detective',
+    desc: 'Memecahkan kasus kesenjangan di Economic Detective Jungle',
+    icon: ShieldAlert,
+    color: '#0284C7',
+    bg: '#E6F5FC'
+  },
+  {
+    id: 'economy_hero',
+    name: 'Economy Hero',
+    desc: 'Menyelesaikan seluruh 3 misi petualangan ECOQUEST!',
+    icon: Trophy,
+    color: '#D97706',
+    bg: '#FEF3C7'
+  }
+];
+
+// ============================================================================
+// KOMPONEN GAME 1: MASUK PDB ATAU TIDAK? (PDB TREASURE VALLEY)
+// ============================================================================
+const Game1PDB = ({ onComplete, onBack }) => {
+  const [difficulty, setDifficulty] = useState(null); // 'easy' | 'normal' | 'challenge'
+  const [deck, setDeck] = useState([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [feedback, setFeedback] = useState(null); // { isCorrect, card }
+  const [finished, setFinished] = useState(false);
+  const [ecoMood, setEcoMood] = useState('happy');
+  const [timeLeft, setTimeLeft] = useState(20);
+
+  const startMode = (mode) => {
+    sfx.click();
+    const count = mode === 'easy' ? 6 : mode === 'normal' ? 10 : 15;
+    const shuffled = [...PDB_CARDS].sort(() => Math.random() - 0.5).slice(0, count);
+    setDifficulty(mode);
+    setDeck(shuffled);
+    setCurrentIndex(0);
+    setScore(0);
+    setCorrectCount(0);
+    setFeedback(null);
+    setFinished(false);
+    setEcoMood('thinking');
+    setTimeLeft(18);
+  };
+
+  // Timer opsional khusus mode Challenge
+  useEffect(() => {
+    if (difficulty !== 'challenge' || finished || feedback || deck.length === 0) return;
+    if (timeLeft <= 0) {
+      handleAnswer(null); // Waktu habis dianggap belum tepat
+      return;
+    }
+    const timer = setTimeout(() => setTimeLeft((t) => t - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [difficulty, timeLeft, finished, feedback, deck]);
+
+  const handleAnswer = (choiceInPDB) => {
+    if (feedback) return;
+    const currentCard = deck[currentIndex];
+    const isCorrect = choiceInPDB === currentCard.inPDB;
+
+    if (isCorrect) {
+      sfx.success();
+      const points = difficulty === 'challenge' ? 20 : difficulty === 'normal' ? 15 : 10;
+      setScore((s) => s + points);
+      setCorrectCount((c) => c + 1);
+      setEcoMood('celebrate');
+    } else {
+      sfx.error();
+      setEcoMood('surprised');
+    }
+
+    setFeedback({
+      isCorrect,
+      card: currentCard,
+      timedOut: choiceInPDB === null
+    });
+  };
+
+  const handleNextCard = () => {
+    sfx.click();
+    if (currentIndex + 1 >= deck.length) {
+      sfx.fanfare();
+      setFinished(true);
+      setEcoMood('celebrate');
+      onComplete({
+        score,
+        correctCount,
+        total: deck.length,
+        coinsEarned: Math.max(25, correctCount * 10),
+        expEarned: Math.max(50, score + 30)
+      });
+    } else {
+      setCurrentIndex((i) => i + 1);
+      setFeedback(null);
+      setEcoMood('thinking');
+      setTimeLeft(18);
+    }
+  };
+
+  // Layar Pemilihan Mode Kesulitan
+  if (!difficulty) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-6">
+        <button
+          onClick={() => { sfx.click(); onBack(); }}
+          className="mb-4 inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#FFF3D8] text-[#60432F] font-bold border-2 border-[#60432F]/20 hover:bg-[#FFD45A] transition"
+        >
+          <ChevronLeft className="w-5 h-5" /> Kembali ke Peta
+        </button>
+
+        <div className="bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-6 sm:p-8 shadow-[0_10px_0_#60432F]">
+          <div className="flex flex-col md:flex-row items-center gap-6">
+            <EcoMascot mood="hint" size={145} />
+            <div className="text-center md:text-left">
+              <span className="inline-block px-3 py-1 rounded-full bg-[#246B45] text-white text-xs font-extrabold tracking-wide uppercase mb-2">
+                Area 1 • PDB Treasure Valley
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-[#60432F] mb-2">
+                Masuk PDB atau Tidak?
+              </h2>
+              <p className="text-[#60432F]/85 text-sm sm:text-base leading-relaxed">
+                Jadilah detektif ekonomi! Pilah setiap kartu transaksi ke dalam{' '}
+                <strong className="text-[#246B45]">Portal Masuk PDB</strong> (produksi barang/jasa akhir domestik) atau{' '}
+                <strong className="text-[#F28C45]">Portal Tidak Masuk PDB</strong> (transfer uang, barang bekas, aset finansial, dan barang antara).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+            {[
+              {
+                id: 'easy',
+                title: 'Mode Easy',
+                cards: '6 Kartu Transaksi',
+                desc: 'Santai tanpa batas waktu, cocok untuk pemanasan konsep dasar PDB.',
+                badge: 'Pemula',
+                accent: 'bg-[#79B85A]'
+              },
+              {
+                id: 'normal',
+                title: 'Mode Normal',
+                cards: '10 Kartu Transaksi',
+                desc: 'Tantangan standar kelas XI mencakup konsumsi, investasi, ekspor, dan transfer.',
+                badge: 'Direkomendasikan',
+                accent: 'bg-[#F28C45]'
+              },
+              {
+                id: 'challenge',
+                title: 'Mode Challenge',
+                cards: '15 Kartu + Timer',
+                desc: 'Seluruh kartu transaksi dengan batas 18 detik per kartu untuk poin maksimal!',
+                badge: 'Detektif Ahli',
+                accent: 'bg-[#246B45]'
+              }
+            ].map((m) => (
+              <div
+                key={m.id}
+                className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5 flex flex-col justify-between shadow-[0_6px_0_#60432F] hover:-translate-y-1 transition"
+              >
+                <div>
+                  <span className={`inline-block px-3 py-1 rounded-full text-xs font-extrabold text-white ${m.accent} mb-3`}>
+                    {m.badge}
+                  </span>
+                  <h3 className="text-xl font-black text-[#60432F]">{m.title}</h3>
+                  <p className="text-xs font-extrabold text-[#246B45] mt-0.5 mb-2">{m.cards}</p>
+                  <p className="text-sm text-[#60432F]/80">{m.desc}</p>
+                </div>
+                <button
+                  onClick={() => startMode(m.id)}
+                  className="mt-5 w-full py-3 px-4 rounded-2xl bg-[#FFD45A] hover:bg-[#ffc82e] text-[#60432F] font-black border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] active:translate-y-1 transition flex items-center justify-center gap-2"
+                >
+                  <Play className="w-4 h-4 fill-current" /> Mulai {m.title}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Layar Selesai Game 1
+  if (finished) {
+    const accuracy = Math.round((correctCount / deck.length) * 100);
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-8">
+        <div className="bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-6 sm:p-8 text-center shadow-[0_10px_0_#60432F]">
+          <EcoMascot mood="celebrate" size={140} className="mx-auto mb-2" />
+          <span className="inline-block px-4 py-1 rounded-full bg-[#246B45] text-white text-xs font-extrabold uppercase">
+            Misi Area 1 Selesai!
+          </span>
+          <h2 className="text-3xl font-black text-[#60432F] mt-2">
+            Petualang PDB Treasure Valley!
+          </h2>
+          <p className="text-[#60432F]/80 mt-1">
+            Kamu berhasil memilah transaksi ekonomi berdasarkan prinsip Produk Domestik Bruto.
+          </p>
+
+          <div className="grid grid-cols-3 gap-3 sm:gap-5 my-6">
+            <div className="bg-white rounded-2xl border-[3px] border-[#60432F] p-4">
+              <div className="text-xs font-extrabold text-[#60432F]/70">SKOR MISI</div>
+              <div className="text-2xl sm:text-3xl font-black text-[#246B45]">{score}</div>
+            </div>
+            <div className="bg-white rounded-2xl border-[3px] border-[#60432F] p-4">
+              <div className="text-xs font-extrabold text-[#60432F]/70">BENAR</div>
+              <div className="text-2xl sm:text-3xl font-black text-[#F28C45]">
+                {correctCount}/{deck.length}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border-[3px] border-[#60432F] p-4">
+              <div className="text-xs font-extrabold text-[#60432F]/70">AKURASI</div>
+              <div className="text-2xl sm:text-3xl font-black text-[#60432F]">{accuracy}%</div>
+            </div>
+          </div>
+
+          <div className="bg-white/90 rounded-2xl border-2 border-[#60432F]/20 p-4 text-left text-sm text-[#60432F] mb-6">
+            <p className="font-extrabold text-[#246B45] mb-1">Intisari Konsep PDB:</p>
+            <p>
+              PDB hanya menghitung <strong>nilai pasar barang dan jasa akhir</strong> yang diproduksi di dalam batas wilayah suatu negara pada periode tertentu (C + I + G + (X - M)). Transaksi transfer, barang bekas, saham, dan barang antara tidak dihitung terpisah.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              onClick={() => setDifficulty(null)}
+              className="px-5 py-3 rounded-2xl bg-white text-[#60432F] font-extrabold border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] hover:bg-[#FFD45A] transition flex items-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" /> Main Ulang
+            </button>
+            <button
+              onClick={() => { sfx.click(); onBack(); }}
+              className="px-6 py-3 rounded-2xl bg-[#246B45] text-white font-extrabold border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] hover:bg-[#1b5436] transition flex items-center gap-2"
+            >
+              Lanjut ke Peta Petualangan <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const currentCard = deck[currentIndex];
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-4">
+      {/* Header Status Permainan */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FFF3D8] rounded-2xl border-[3px] border-[#60432F] px-4 py-3 mb-5 shadow-[0_5px_0_#60432F]">
+        <button
+          onClick={() => setDifficulty(null)}
+          className="text-sm font-extrabold text-[#60432F] hover:text-[#F28C45] flex items-center gap-1"
+        >
+          <ChevronLeft className="w-4 h-4" /> Ganti Mode
+        </button>
+
+        <div className="flex items-center gap-4">
+          <span className="px-3 py-1 rounded-xl bg-white border-2 border-[#60432F] text-xs font-black text-[#60432F]">
+            Kartu {currentIndex + 1} / {deck.length}
+          </span>
+          <span className="px-3 py-1 rounded-xl bg-[#FFD45A] border-2 border-[#60432F] text-xs font-black text-[#60432F]">
+            Skor: {score}
+          </span>
+          {difficulty === 'challenge' && (
+            <span className={`px-3 py-1 rounded-xl border-2 border-[#60432F] text-xs font-black ${timeLeft <= 5 ? 'bg-[#F28C45] text-white animate-pulse' : 'bg-white text-[#60432F]'}`}>
+              ⏱ {timeLeft}d
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Area Kartu Transaksi & ECO */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+        <div className="md:col-span-4 flex flex-col items-center bg-[#FFF3D8]/90 rounded-3xl border-[3px] border-[#60432F] p-4 shadow-[0_6px_0_#60432F]">
+          <EcoMascot mood={ecoMood} size={125} />
+          <div className="mt-2 bg-white rounded-2xl border-2 border-[#60432F]/20 p-3 text-center text-xs font-bold text-[#60432F]">
+            {feedback
+              ? feedback.isCorrect
+                ? 'Hebat! Klasifikasimu tepat sasaran!'
+                : 'Hampir! Cek penjelasan konsep di sebelah kanan ya.'
+              : 'Periksa apakah transaksi ini menciptakan barang/jasa akhir baru di Indonesia!'}
+          </div>
+        </div>
+
+        <div className="md:col-span-8">
+          <div className="bg-white rounded-[2rem] border-4 border-[#60432F] p-6 sm:p-7 shadow-[0_10px_0_#60432F] relative">
+            <div className="flex items-center justify-between mb-3">
+              <span className="px-3 py-1 rounded-full bg-[#78C9E8]/30 text-[#60432F] text-xs font-black">
+                KARTU TRANSAKSI #{currentCard.id}
+              </span>
+              <span className="text-xs font-extrabold text-[#246B45]">
+                Benar: {correctCount}
+              </span>
+            </div>
+
+            <p className="text-xl sm:text-2xl font-black text-[#60432F] leading-snug my-4 min-h-[84px] flex items-center">
+              “{currentCard.text}”
+            </p>
+
+            {/* Dua Portal Tujuan */}
+            {!feedback ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
+                <button
+                  onClick={() => handleAnswer(true)}
+                  className="group p-5 rounded-3xl bg-gradient-to-b from-[#79B85A] to-[#246B45] text-white border-[3px] border-[#60432F] shadow-[0_6px_0_#60432F] hover:-translate-y-1 active:translate-y-1 transition text-left"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-extrabold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                      Portal Hijau
+                    </span>
+                    <CheckCircle2 className="w-6 h-6 group-hover:scale-110 transition" />
+                  </div>
+                  <div className="text-xl font-black mt-1">MASUK PDB</div>
+                  <div className="text-xs text-white/90 mt-1">
+                    Produksi barang/jasa akhir baru di wilayah domestik
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => handleAnswer(false)}
+                  className="group p-5 rounded-3xl bg-gradient-to-b from-[#FFA85C] to-[#F28C45] text-white border-[3px] border-[#60432F] shadow-[0_6px_0_#60432F] hover:-translate-y-1 active:translate-y-1 transition text-left"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-extrabold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                      Portal Oranye
+                    </span>
+                    <X className="w-6 h-6 group-hover:scale-110 transition" />
+                  </div>
+                  <div className="text-xl font-black mt-1">TIDAK MASUK PDB</div>
+                  <div className="text-xs text-white/90 mt-1">
+                    Transfer dana, barang bekas, aset keuangan, atau barang antara
+                  </div>
+                </button>
+              </div>
+            ) : (
+              /* Panel Feedback Edukatif */
+              <div
+                className={`mt-5 p-5 rounded-3xl border-[3px] border-[#60432F] ${
+                  feedback.isCorrect ? 'bg-[#E8F6EC]' : 'bg-[#FFF0E5]'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-2">
+                  {feedback.isCorrect ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#246B45] text-white text-xs font-black">
+                      <Check className="w-4 h-4" /> JAWABAN TEPAT!
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F28C45] text-white text-xs font-black">
+                      <HelpCircle className="w-4 h-4" /> {feedback.timedOut ? 'WAKTU HABIS!' : 'KURANG TEPAT!'}
+                    </span>
+                  )}
+                  <span className="text-xs font-extrabold text-[#60432F] bg-white px-2.5 py-1 rounded-full border border-[#60432F]/20">
+                    Kategori: {feedback.card.category}
+                  </span>
+                </div>
+
+                <p className="text-sm text-[#60432F] font-medium leading-relaxed">
+                  {feedback.card.explanation}
+                </p>
+
+                <button
+                  onClick={handleNextCard}
+                  className="mt-4 w-full sm:w-auto px-6 py-3 rounded-2xl bg-[#FFD45A] hover:bg-[#ffc82e] text-[#60432F] font-black border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] transition flex items-center justify-center gap-2 ml-auto"
+                >
+                  {currentIndex + 1 >= deck.length ? 'Lihat Hasil Misi' : 'Kartu Berikutnya'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// KOMPONEN GAME 2: SIMULASI BAGI KUE (COOKIE DISTRIBUTION VILLAGE)
+// ============================================================================
+const Game2CookieSim = ({ onComplete, onBack }) => {
+  const [selectedScenarioId, setSelectedScenarioId] = useState('A');
+  const [exploredScenarios, setExploredScenarios] = useState(['A']);
+  const [answers, setAnswers] = useState({});
+  const [groupInsight, setGroupInsight] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+
+  const activeScenario = COOKIE_SCENARIOS.find((s) => s.id === selectedScenarioId);
+
+  const handleSelectScenario = (id) => {
+    sfx.coin();
+    setSelectedScenarioId(id);
+    if (!exploredScenarios.includes(id)) {
+      setExploredScenarios((prev) => [...prev, id]);
+    }
+  };
+
+  const handleSelectOption = (qId, idx) => {
+    sfx.click();
+    setAnswers((prev) => ({ ...prev, [qId]: idx }));
+  };
+
+  const allQuestionsAnswered = COOKIE_REFLECTION_QUESTIONS.every(
+    (q) => typeof answers[q.id] === 'number'
+  );
+
+  const handleFinishSimulation = () => {
+    sfx.fanfare();
+    const correctRef = COOKIE_REFLECTION_QUESTIONS.filter(
+      (q) => answers[q.id] === q.correctIndex
+    ).length;
+    const score = exploredScenarios.length * 20 + correctRef * 30 + (groupInsight.trim().length > 5 ? 20 : 0);
+    setSubmitted(true);
+    onComplete({
+      score,
+      exploredCount: exploredScenarios.length,
+      correctRef,
+      insight: groupInsight,
+      coinsEarned: 110,
+      expEarned: score + 40
+    });
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-5">
+      <button
+        onClick={() => { sfx.click(); onBack(); }}
+        className="mb-4 inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#FFF3D8] text-[#60432F] font-bold border-2 border-[#60432F]/20 hover:bg-[#FFD45A] transition"
+      >
+        <ChevronLeft className="w-5 h-5" /> Kembali ke Peta
+      </button>
+
+      {/* Banner Area */}
+      <div className="bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-6 shadow-[0_8px_0_#60432F] mb-6">
+        <div className="flex flex-col md:flex-row items-center gap-5">
+          <EcoMascot mood={submitted ? 'celebrate' : 'happy'} size={120} />
+          <div>
+            <span className="inline-block px-3 py-1 rounded-full bg-[#F28C45] text-white text-xs font-extrabold uppercase mb-1.5">
+              Area 2 • Cookie Distribution Village
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black text-[#60432F]">
+              Simulasi Bagi Kue: Memahami Ketimpangan Distribusi
+            </h2>
+            <p className="text-sm text-[#60432F]/85 mt-1">
+              Setiap kelompok memiliki total kekayaan yang sama persis: <strong>20 Token Kue</strong> untuk 5 warga desa. Bandingkan bagaimana pembagian yang berbeda memengaruhi kondisi tiap warga!
+            </p>
+          </div>
+        </div>
+
+        {/* Pemilih Skenario Kelompok A, B, C */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-6">
+          {COOKIE_SCENARIOS.map((sc) => {
+            const isSelected = sc.id === selectedScenarioId;
+            const isExplored = exploredScenarios.includes(sc.id);
+            return (
+              <button
+                key={sc.id}
+                onClick={() => handleSelectScenario(sc.id)}
+                className={`p-4 rounded-2xl border-[3px] border-[#60432F] text-left transition ${
+                  isSelected
+                    ? 'bg-[#FFD45A] shadow-[0_5px_0_#60432F] -translate-y-0.5'
+                    : 'bg-white hover:bg-[#FFF8E8]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-black text-[#60432F]">{sc.name}</span>
+                  {isExplored && (
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#246B45] text-white">
+                      Diamati ✓
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-bold text-[#60432F]/75">
+                  Distribusi: [{sc.distribution.join(', ')}] = 20 Token
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Panggung 5 Warga Desa & Grafik Perbandingan */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-6">
+        {/* Lima Karakter Penduduk */}
+        <div className="lg:col-span-7 bg-white rounded-[2rem] border-4 border-[#60432F] p-6 shadow-[0_8px_0_#60432F]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-lg font-black text-[#60432F]">{activeScenario.name}</h3>
+              <p className="text-xs font-bold text-[#60432F]/70">{activeScenario.subtitle}</p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-[#246B45] text-white text-xs font-black">
+              Total: 20 / 20 Token
+            </span>
+          </div>
+
+          <div className="grid grid-cols-5 gap-2 sm:gap-3 pt-2 pb-4 bg-gradient-to-b from-[#78C9E8]/20 to-[#79B85A]/20 rounded-3xl px-2 border-2 border-[#60432F]/15">
+            {VILLAGERS.map((v, idx) => (
+              <VillagerAvatar
+                key={v.role}
+                role={v.role}
+                color={v.color}
+                tokens={activeScenario.distribution[idx]}
+              />
+            ))}
+          </div>
+
+          <div className="mt-4 p-3.5 rounded-2xl bg-[#FFF3D8] border-2 border-[#60432F]/20 text-xs sm:text-sm text-[#60432F] font-semibold">
+            <strong>Analisis Pola:</strong> {activeScenario.summary}
+          </div>
+        </div>
+
+        {/* Grafik Batang Perbandingan Ketiga Kelompok */}
+        <div className="lg:col-span-5 bg-white rounded-[2rem] border-4 border-[#60432F] p-6 shadow-[0_8px_0_#60432F] flex flex-col justify-between">
+          <div>
+            <h3 className="text-lg font-black text-[#60432F] mb-1">
+              Grafik Perbandingan Ketimpangan
+            </h3>
+            <p className="text-xs text-[#60432F]/75 mb-4">
+              Porsi token setiap warga (1–5) pada Kelompok A, B, dan C:
+            </p>
+
+            <div className="space-y-4">
+              {COOKIE_SCENARIOS.map((sc) => (
+                <div key={sc.id} className="p-3 rounded-2xl bg-[#FFF3D8]/60 border-2 border-[#60432F]/15">
+                  <div className="flex justify-between text-xs font-black text-[#60432F] mb-1.5">
+                    <span>Kelompok {sc.id}</span>
+                    <span>Rentang: {Math.max(...sc.distribution) - Math.min(...sc.distribution)} token</span>
+                  </div>
+                  {/* Stacked Proportional Bar */}
+                  <div className="w-full h-7 rounded-xl overflow-hidden flex border-2 border-[#60432F] bg-white">
+                    {sc.distribution.map((val, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          width: `${(val / 20) * 100}%`,
+                          backgroundColor: VILLAGERS[i].color
+                        }}
+                        className="h-full flex items-center justify-center text-[11px] font-black text-[#60432F] border-r last:border-r-0 border-[#60432F]/40 transition-all duration-500"
+                        title={`${VILLAGERS[i].role}: ${val} token (${(val / 20) * 100}%)`}
+                      >
+                        {val}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 p-3 rounded-2xl bg-[#78C9E8]/25 border border-[#60432F]/20 text-xs text-[#60432F]">
+            <strong>Catatan Konsep:</strong> Simulasi ini menggambarkan ketimpangan distribusi pendapatan/token (seperti konsep Kurva Lorenz & Rasio Gini), bukan ukuran tunggal seluruh aspek kesejahteraan non-materi.
+          </div>
+        </div>
+      </div>
+
+      {/* Pertanyaan Refleksi Interaktif */}
+      <div className="bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-6 shadow-[0_8px_0_#60432F]">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+          <h3 className="text-xl font-black text-[#60432F] flex items-center gap-2">
+            <Lightbulb className="w-6 h-6 text-[#F28C45]" /> Refleksi Ekonomi Warga Desa
+          </h3>
+          <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-white border-2 border-[#60432F] text-[#60432F]">
+            Skenario Diamati: {exploredScenarios.length}/3
+          </span>
+        </div>
+
+        <div className="space-y-4">
+          {COOKIE_REFLECTION_QUESTIONS.map((q) => {
+            const chosen = answers[q.id];
+            return (
+              <div key={q.id} className="bg-white rounded-2xl border-2 border-[#60432F] p-4">
+                <p className="font-extrabold text-[#60432F] text-sm sm:text-base mb-3">{q.question}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {q.options.map((opt, idx) => {
+                    const isSelected = chosen === idx;
+                    return (
+                      <button
+                        key={idx}
+                        onClick={() => handleSelectOption(q.id, idx)}
+                        className={`p-3 rounded-xl border-2 text-left text-xs sm:text-sm font-bold transition ${
+                          isSelected
+                            ? 'bg-[#246B45] text-white border-[#60432F]'
+                            : 'bg-[#FFF3D8]/60 text-[#60432F] border-[#60432F]/20 hover:bg-[#FFD45A]/50'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+                {typeof chosen === 'number' && (
+                  <p className={`mt-2.5 text-xs font-bold ${chosen === q.correctIndex ? 'text-[#246B45]' : 'text-[#F28C45]'}`}>
+                    {chosen === q.correctIndex ? '✓ ' : 'ℹ '} {q.feedback}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Refleksi Terbuka Kehidupan Nyata */}
+          <div className="bg-white rounded-2xl border-2 border-[#60432F] p-4">
+            <label className="block font-extrabold text-[#60432F] text-sm sm:text-base mb-1">
+              4. Refleksi Singkat: Bagaimana perasaan warga yang hanya menerima 1 token, dan apa hubungannya dengan kesenjangan ekonomi di kehidupan nyata?
+            </label>
+            <textarea
+              rows={2}
+              value={groupInsight}
+              onChange={(e) => setGroupInsight(e.target.value)}
+              placeholder="Tuliskan pendapatmu atau hasil diskusi kelompokmu di sini..."
+              className="w-full mt-2 p-3 rounded-xl border-2 border-[#60432F]/30 focus:border-[#246B45] focus:outline-none text-sm text-[#60432F] bg-[#FFF3D8]/30"
+            />
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-bold text-[#60432F]/80">
+            {exploredScenarios.length < 3
+              ? 'Tip: Coba klik ketiga tombol Kelompok A, B, dan C di atas agar pengamatanmu lengkap!'
+              : 'Semua skenario telah diamati! Siap menyelesaikan misi.'}
+          </p>
+
+          {!submitted ? (
+            <button
+              disabled={!allQuestionsAnswered}
+              onClick={handleFinishSimulation}
+              className={`px-6 py-3.5 rounded-2xl font-black border-[3px] border-[#60432F] shadow-[0_5px_0_#60432F] flex items-center gap-2 transition ${
+                allQuestionsAnswered
+                  ? 'bg-[#FFD45A] hover:bg-[#ffc82e] text-[#60432F]'
+                  : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+              }`}
+            >
+              Selesaikan Misi Bagi Kue <CheckCircle2 className="w-5 h-5" />
+            </button>
+          ) : (
+            <button
+              onClick={() => { sfx.click(); onBack(); }}
+              className="px-6 py-3.5 rounded-2xl bg-[#246B45] text-white font-black border-[3px] border-[#60432F] shadow-[0_5px_0_#60432F] flex items-center gap-2"
+            >
+              Misi Selesai! Kembali ke Peta <ArrowRight className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// KOMPONEN GAME 3: JIGSAW ECONOMIC DETECTIVE (ECONOMIC DETECTIVE JUNGLE)
+// ============================================================================
+const Game3Jigsaw = ({ onComplete, onBack }) => {
+  const [teamMode, setTeamMode] = useState('expert'); // 'expert' (Kelompok Ahli) | 'home' (Kelompok Asal)
+  const [selectedCaseId, setSelectedCaseId] = useState('case1');
+  const [selectedCauses, setSelectedCauses] = useState({}); // { caseId: [causeId, ...] }
+  const [matchedImpacts, setMatchedImpacts] = useState({}); // { caseId: { impactId: causeId } }
+  const [conclusions, setConclusions] = useState({}); // { caseId: string }
+  const [solvedCases, setSolvedCases] = useState([]);
+
+  const activeCase = JIGSAW_CASES.find((c) => c.id === selectedCaseId);
+  const currentCauses = selectedCauses[selectedCaseId] || [];
+  const currentMatches = matchedImpacts[selectedCaseId] || {};
+  const currentConclusion = conclusions[selectedCaseId] || '';
+
+  const toggleCause = (causeId) => {
+    sfx.click();
+    setSelectedCauses((prev) => {
+      const list = prev[selectedCaseId] || [];
+      const exists = list.includes(causeId);
+      return {
+        ...prev,
+        [selectedCaseId]: exists ? list.filter((x) => x !== causeId) : [...list, causeId]
+      };
+    });
+  };
+
+  const handleMatchImpact = (impactId, causeId) => {
+    sfx.click();
+    setMatchedImpacts((prev) => ({
+      ...prev,
+      [selectedCaseId]: {
+        ...(prev[selectedCaseId] || {}),
+        [impactId]: causeId
+      }
+    }));
+  };
+
+  const isCaseCompleteReady = () => {
+    const allCausesChosen = activeCase.causes.every((c) => currentCauses.includes(c.id));
+    const allImpactsCorrect = activeCase.impacts.every(
+      (imp) => currentMatches[imp.id] === imp.matchCauseId
+    );
+    return allCausesChosen && allImpactsCorrect;
+  };
+
+  const handleSaveCaseResult = () => {
+    if (!isCaseCompleteReady()) {
+      sfx.error();
+      return;
+    }
+    sfx.success();
+    const updatedSolved = solvedCases.includes(selectedCaseId)
+      ? solvedCases
+      : [...solvedCases, selectedCaseId];
+    setSolvedCases(updatedSolved);
+
+    const score = updatedSolved.length * 40;
+    onComplete({
+      score,
+      solvedCases: updatedSolved,
+      conclusions,
+      coinsEarned: updatedSolved.length * 35,
+      expEarned: score + 50
+    });
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <button
+          onClick={() => { sfx.click(); onBack(); }}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#FFF3D8] text-[#60432F] font-bold border-2 border-[#60432F]/20 hover:bg-[#FFD45A] transition"
+        >
+          <ChevronLeft className="w-5 h-5" /> Kembali ke Peta
+        </button>
+
+        {/* Switch Mode Jigsaw: Kelompok Ahli vs Kelompok Asal */}
+        <div className="inline-flex rounded-2xl bg-[#FFF3D8] p-1.5 border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F]">
+          <button
+            onClick={() => { sfx.click(); setTeamMode('expert'); }}
+            className={`px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 ${
+              teamMode === 'expert' ? 'bg-[#246B45] text-white' : 'text-[#60432F]'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" /> Kelompok Ahli (Investigasi)
+          </button>
+          <button
+            onClick={() => { sfx.click(); setTeamMode('home'); }}
+            className={`px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 ${
+              teamMode === 'home' ? 'bg-[#F28C45] text-white' : 'text-[#60432F]'
+            }`}
+          >
+            <Share2 className="w-4 h-4" /> Kelompok Asal (Ringkasan Jigsaw)
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Kelompok Asal: Papan Berbagi Ringkasan Antar-Anggota Jigsaw */}
+      {teamMode === 'home' ? (
+        <div className="bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-6 sm:p-8 shadow-[0_10px_0_#60432F]">
+          <div className="flex flex-col sm:flex-row items-center gap-4 mb-6">
+            <EcoMascot mood="hint" size={115} />
+            <div>
+              <span className="inline-block px-3 py-1 rounded-full bg-[#F28C45] text-white text-xs font-extrabold uppercase mb-1">
+                Papan Kolaborasi Kelompok Asal
+              </span>
+              <h2 className="text-2xl font-black text-[#60432F]">
+                Ringkasan Investigasi 4 Faktor Kesenjangan Ekonomi
+              </h2>
+              <p className="text-sm text-[#60432F]/85">
+                Gunakan papan ini saat kembali ke <strong>Kelompok Asal</strong> untuk mempresentasikan temuan kasus ahli dan menggabungkan keempat faktor penyebab kesenjangan!
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {JIGSAW_CASES.map((c) => {
+              const isSolved = solvedCases.includes(c.id);
+              return (
+                <div
+                  key={c.id}
+                  className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5 shadow-[0_5px_0_#60432F]"
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <span
+                      className="px-3 py-1 rounded-full text-xs font-black text-white"
+                      style={{ backgroundColor: c.color }}
+                    >
+                      {c.code} • {c.title}
+                    </span>
+                    {isSolved ? (
+                      <span className="text-xs font-black text-[#246B45] bg-[#E8F6EC] px-2.5 py-1 rounded-full">
+                        Terpecahkan ✓
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => { setSelectedCaseId(c.id); setTeamMode('expert'); }}
+                        className="text-xs font-black text-[#F28C45] underline"
+                      >
+                        Investigasi Sekarang →
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-xs font-bold text-[#60432F]/75 mb-2">{c.subtitle}</p>
+                  <div className="text-xs text-[#60432F] space-y-1 bg-[#FFF3D8]/60 p-3 rounded-2xl">
+                    <p className="font-extrabold">Penyebab & Dampak Utama:</p>
+                    {c.impacts.map((imp) => {
+                      const cause = c.causes.find((x) => x.id === imp.matchCauseId);
+                      return (
+                        <p key={imp.id}>
+                          • <strong>{cause?.text}</strong> → {imp.text}
+                        </p>
+                      );
+                    })}
+                  </div>
+
+                  {conclusions[c.id] && (
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-[#E8F6EC] text-xs text-[#246B45] font-semibold">
+                      <strong>Kesimpulan Tim:</strong> “{conclusions[c.id]}”
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-6 flex justify-end">
+            <button
+              onClick={() => { sfx.click(); onBack(); }}
+              className="px-6 py-3 rounded-2xl bg-[#246B45] text-white font-black border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F]"
+            >
+              Selesai & Kembali ke Peta
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Mode Kelompok Ahli: Studi Kasus & Pemetaan Sebab-Akibat */
+        <div>
+          {/* 4 Kartu Kasus Jigsaw */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+            {JIGSAW_CASES.map((c) => {
+              const active = c.id === selectedCaseId;
+              const solved = solvedCases.includes(c.id);
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => { sfx.click(); setSelectedCaseId(c.id); }}
+                  className={`p-3.5 rounded-2xl border-[3px] border-[#60432F] text-left transition ${
+                    active
+                      ? 'bg-[#FFD45A] shadow-[0_5px_0_#60432F] -translate-y-0.5'
+                      : 'bg-[#FFF3D8] hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span
+                      className="text-[11px] font-black text-white px-2 py-0.5 rounded-full"
+                      style={{ backgroundColor: c.color }}
+                    >
+                      {c.code}
+                    </span>
+                    {solved && <CheckCircle2 className="w-4 h-4 text-[#246B45]" />}
+                  </div>
+                  <div className="font-black text-xs sm:text-sm text-[#60432F] line-clamp-1">
+                    {c.title}
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#60432F]/75 line-clamp-1">
+                    {c.subtitle}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Lembar Investigasi Kasus Aktif */}
+          <div className="bg-white rounded-[2rem] border-4 border-[#60432F] p-6 sm:p-7 shadow-[0_10px_0_#60432F]">
+            <div className="flex flex-col md:flex-row gap-5 items-start pb-5 border-b-2 border-[#60432F]/15">
+              <div
+                className="p-4 rounded-3xl border-2 border-[#60432F]/20 shrink-0"
+                style={{ backgroundColor: activeCase.bgLight }}
+              >
+                {activeCase.id === 'case1' && <GraduationCap className="w-12 h-12 text-[#246B45]" />}
+                {activeCase.id === 'case2' && <Building2 className="w-12 h-12 text-[#F28C45]" />}
+                {activeCase.id === 'case3' && <Briefcase className="w-12 h-12 text-[#0284C7]" />}
+                {activeCase.id === 'case4' && <Scale className="w-12 h-12 text-[#7C3AED]" />}
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span
+                    className="px-3 py-0.5 rounded-full text-xs font-black text-white"
+                    style={{ backgroundColor: activeCase.color }}
+                  >
+                    {activeCase.code}
+                  </span>
+                  <span className="text-xs font-extrabold text-[#60432F]/70">
+                    {solvedCases.length} / 4 Kasus Terpecahkan
+                  </span>
+                </div>
+                <h3 className="text-2xl font-black text-[#60432F]">{activeCase.title}</h3>
+                <p className="text-sm text-[#60432F]/90 mt-2 leading-relaxed bg-[#FFF3D8]/60 p-4 rounded-2xl border border-[#60432F]/15">
+                  <strong>Cerita Lapangan:</strong> {activeCase.story}
+                </p>
+              </div>
+            </div>
+
+            {/* Langkah 1 & 2: Identifikasi Penyebab & Cocokkan Dampak */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 my-6">
+              {/* Identifikasi Penyebab */}
+              <div className="bg-[#FFF3D8]/60 rounded-3xl p-5 border-2 border-[#60432F]/20">
+                <h4 className="font-black text-[#60432F] mb-1">
+                  Langkah 1: Identifikasi Akar Penyebab
+                </h4>
+                <p className="text-xs text-[#60432F]/75 mb-3">
+                  Pilih seluruh faktor penyebab yang sesuai dengan cerita kasus di atas:
+                </p>
+                <div className="space-y-2.5">
+                  {activeCase.causes.map((cause) => {
+                    const checked = currentCauses.includes(cause.id);
+                    return (
+                      <button
+                        key={cause.id}
+                        onClick={() => toggleCause(cause.id)}
+                        className={`w-full p-3.5 rounded-2xl border-2 text-left text-sm font-bold flex items-center gap-3 transition ${
+                          checked
+                            ? 'bg-[#246B45] text-white border-[#60432F]'
+                            : 'bg-white text-[#60432F] border-[#60432F]/25 hover:border-[#60432F]'
+                        }`}
+                      >
+                        <span className={`w-5 h-5 rounded-md flex items-center justify-center border ${checked ? 'bg-[#FFD45A] text-[#60432F] border-[#60432F]' : 'border-[#60432F]/40'}`}>
+                          {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </span>
+                        <span>{cause.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-4 p-3 rounded-2xl bg-white border border-[#60432F]/15">
+                  <div className="text-xs font-black text-[#246B45] mb-1">Petunjuk Bukti Lapangan:</div>
+                  <ul className="text-xs text-[#60432F]/85 space-y-1 list-disc pl-4">
+                    {activeCase.clues.map((clue, idx) => (
+                      <li key={idx}>{clue}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Cocokkan Faktor dengan Dampak */}
+              <div className="bg-[#FFF3D8]/60 rounded-3xl p-5 border-2 border-[#60432F]/20">
+                <h4 className="font-black text-[#60432F] mb-1">
+                  Langkah 2: Hubungkan Penyebab → Dampak Ekonomi
+                </h4>
+                <p className="text-xs text-[#60432F]/75 mb-3">
+                  Pasangkan setiap dampak ekonomi berikut dengan penyebab utamanya:
+                </p>
+                <div className="space-y-3">
+                  {activeCase.impacts.map((imp) => {
+                    const chosenCause = currentMatches[imp.id] || '';
+                    const isRight = chosenCause === imp.matchCauseId;
+                    return (
+                      <div key={imp.id} className="bg-white p-3.5 rounded-2xl border-2 border-[#60432F]/25">
+                        <p className="text-xs sm:text-sm font-extrabold text-[#60432F] mb-2">
+                          Dampak: “{imp.text}”
+                        </p>
+                        <select
+                          value={chosenCause}
+                          onChange={(e) => handleMatchImpact(imp.id, e.target.value)}
+                          className={`w-full p-2.5 rounded-xl border-2 text-xs font-bold focus:outline-none ${
+                            chosenCause
+                              ? isRight
+                                ? 'bg-[#E8F6EC] border-[#246B45] text-[#246B45]'
+                                : 'bg-[#FFF0E5] border-[#F28C45] text-[#60432F]'
+                              : 'bg-[#FFF3D8]/40 border-[#60432F]/30 text-[#60432F]'
+                          }`}
+                        >
+                          <option value="">-- Pilih Akar Penyebab yang Sesuai --</option>
+                          {activeCase.causes.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.text}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Langkah 3: Diskusi & Kesimpulan Kelompok Ahli */}
+            <div className="bg-[#E8F6EC] rounded-3xl p-5 border-2 border-[#246B45]/30">
+              <div className="flex items-start gap-2 mb-2">
+                <MessageSquare className="w-5 h-5 text-[#246B45] shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="font-black text-[#60432F] text-sm sm:text-base">
+                    Langkah 3: Diskusi & Kesimpulan Kelompok Ahli
+                  </h4>
+                  <p className="text-xs font-semibold text-[#246B45]">
+                    Pertanyaan Diskusi: {activeCase.discussionPrompt}
+                  </p>
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={currentConclusion}
+                onChange={(e) =>
+                  setConclusions((prev) => ({ ...prev, [selectedCaseId]: e.target.value }))
+                }
+                placeholder="Tuliskan kesimpulan hasil diskusi kelompok ahli untuk dibagikan ke kelompok asal..."
+                className="w-full mt-2 p-3 rounded-2xl bg-white border-2 border-[#60432F]/25 focus:border-[#246B45] focus:outline-none text-sm text-[#60432F]"
+              />
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-bold text-[#60432F]/80">
+                  {isCaseCompleteReady()
+                    ? '✓ Analisis penyebab dan dampak sudah cocok!'
+                    : 'Lengkapi pemilihan penyebab dan pencocokan dampak di atas.'}
+                </span>
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleSaveCaseResult}
+                    disabled={!isCaseCompleteReady()}
+                    className={`px-5 py-2.5 rounded-2xl font-black text-sm border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] flex items-center gap-2 transition ${
+                      isCaseCompleteReady()
+                        ? 'bg-[#FFD45A] hover:bg-[#ffc82e] text-[#60432F]'
+                        : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                    }`}
+                  >
+                    Simpan Hasil Kasus <CheckCircle2 className="w-4 h-4" />
+                  </button>
+
+                  {solvedCases.length > 0 && (
+                    <button
+                      onClick={() => { sfx.click(); setTeamMode('home'); }}
+                      className="px-4 py-2.5 rounded-2xl bg-[#246B45] text-white font-black text-sm border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F]"
+                    >
+                      Bagikan ke Kelompok Asal →
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// KOMPONEN UTAMA APLIKASI: ECOQUEST - THE ECONOMY ADVENTURE
+// ============================================================================
+export default function App() {
+  // Navigasi halaman utama: 'home' | 'map' | 'game1' | 'game2' | 'game3' | 'results'
+  const [page, setPage] = useState('home');
+  const [soundOn, setSoundOn] = useState(true);
+  const [user, setUser] = useState(null);
+  const [playerName, setPlayerName] = useState('Penjelajah Ekonomi');
+  const [isEditingName, setIsEditingName] = useState(false);
+
+  // State Progres Gamifikasi Terpadu
+  const [progress, setProgress] = useState({
+    coins: 0,
+    exp: 0,
+    missions: {
+      game1: { completed: false, highScore: 0, attempts: 0 },
+      game2: { completed: false, highScore: 0, attempts: 0 },
+      game3: { completed: false, highScore: 0, solvedCases: [] }
+    },
+    badges: []
+  });
+
+  const [selectedMapArea, setSelectedMapArea] = useState('game1');
+  const [toast, setToast] = useState(null);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3600);
+  };
+
+  // Sinkronisasi pengaturan suara
+  useEffect(() => {
+    sfx.enabled = soundOn;
+  }, [soundOn]);
+
+  // 1. Autentikasi Firebase (Anonim / Custom Token)
+  useEffect(() => {
+    if (!auth) return;
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (e) {
+        console.warn('Auth tamu aktif:', e);
+      }
+    };
+    initAuth();
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u));
+    return () => unsub();
+  }, []);
+
+  // 2. Muat & Sinkronkan Progres Siswa dari Firestore
+  useEffect(() => {
+    if (!db || !user) return;
+    const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'ecoquest_progress', 'main');
+    const unsub = onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.playerName) setPlayerName(data.playerName);
+          if (data.progress) setProgress(data.progress);
+        }
+      },
+      (err) => {
+        console.warn('Sinkronisasi cloud tertunda:', err);
+      }
+    );
+    return () => unsub();
+  }, [user]);
+
+  // Simpan progres ke Firestore setiap terjadi perubahan misi
+  const saveProgressToCloud = async (nextProgress, nextName = playerName) => {
+    setProgress(nextProgress);
+    if (!db || !user) return;
+    try {
+      const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'ecoquest_progress', 'main');
+      await setDoc(
+        docRef,
+        {
+          playerName: nextName,
+          progress: nextProgress,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch (e) {
+      console.warn('Gagal menyimpan ke cloud:', e);
+    }
+  };
+
+  // Perhitungan Level & Ringkasan
+  const level = Math.floor(progress.exp / 120) + 1;
+  const completedMissionsCount = [
+    progress.missions.game1.completed,
+    progress.missions.game2.completed,
+    progress.missions.game3.completed
+  ].filter(Boolean).length;
+
+  const totalScore =
+    progress.missions.game1.highScore +
+    progress.missions.game2.highScore +
+    progress.missions.game3.highScore;
+
+  // Handler Penyelesaian Misi
+  const handleGame1Complete = (result) => {
+    const newBadges = new Set(progress.badges);
+    newBadges.add('pdb_explorer');
+    if (progress.missions.game2.completed && progress.missions.game3.completed) {
+      newBadges.add('economy_hero');
+    }
+
+    const next = {
+      ...progress,
+      coins: progress.coins + result.coinsEarned,
+      exp: progress.exp + result.expEarned,
+      missions: {
+        ...progress.missions,
+        game1: {
+          completed: true,
+          highScore: Math.max(progress.missions.game1.highScore, result.score),
+          attempts: progress.missions.game1.attempts + 1
+        }
+      },
+      badges: Array.from(newBadges)
+    };
+    saveProgressToCloud(next);
+    showToast(`🎉 Misi 1 Selesai! +${result.coinsEarned} Koin ECO & Lencana PDB Explorer!`);
+  };
+
+  const handleGame2Complete = (result) => {
+    const newBadges = new Set(progress.badges);
+    newBadges.add('distribution_master');
+    if (progress.missions.game1.completed && progress.missions.game3.completed) {
+      newBadges.add('economy_hero');
+    }
+
+    const next = {
+      ...progress,
+      coins: progress.coins + result.coinsEarned,
+      exp: progress.exp + result.expEarned,
+      missions: {
+        ...progress.missions,
+        game2: {
+          completed: true,
+          highScore: Math.max(progress.missions.game2.highScore, result.score),
+          attempts: progress.missions.game2.attempts + 1
+        }
+      },
+      badges: Array.from(newBadges)
+    };
+    saveProgressToCloud(next);
+    showToast(`🎉 Misi 2 Selesai! +${result.coinsEarned} Koin ECO & Lencana Distribution Master!`);
+  };
+
+  const handleGame3Complete = (result) => {
+    const all4Solved = result.solvedCases.length >= 4;
+    const newBadges = new Set(progress.badges);
+    newBadges.add('economic_detective');
+    if (progress.missions.game1.completed && progress.missions.game2.completed && all4Solved) {
+      newBadges.add('economy_hero');
+    }
+
+    const next = {
+      ...progress,
+      coins: progress.coins + result.coinsEarned,
+      exp: progress.exp + result.expEarned,
+      missions: {
+        ...progress.missions,
+        game3: {
+          completed: all4Solved || progress.missions.game3.completed,
+          highScore: Math.max(progress.missions.game3.highScore, result.score),
+          solvedCases: result.solvedCases
+        }
+      },
+      badges: Array.from(newBadges)
+    };
+    saveProgressToCloud(next);
+    showToast(
+      all4Solved
+        ? '🏆 Semua 4 Kasus Jigsaw Terpecahkan! Lencana Economic Detective diraih!'
+        : `🔍 Kasus tersimpan! (${result.solvedCases.length}/4 kasus selesai)`
+    );
+  };
+
+  const handleResetProgress = () => {
+    sfx.click();
+    const fresh = {
+      coins: 0,
+      exp: 0,
+      missions: {
+        game1: { completed: false, highScore: 0, attempts: 0 },
+        game2: { completed: false, highScore: 0, attempts: 0 },
+        game3: { completed: false, highScore: 0, solvedCases: [] }
+      },
+      badges: []
+    };
+    saveProgressToCloud(fresh);
+    showToast('Petualangan baru dimulai! Progres di-reset.');
+  };
+
+  const MAP_AREAS = [
+    {
+      id: 'game1',
+      islandType: 'pdb',
+      areaLabel: 'AREA 1',
+      title: 'PDB Treasure Valley',
+      gameName: 'Masuk PDB atau Tidak?',
+      status: progress.missions.game1.completed ? 'Completed' : 'Available',
+      desc: 'Lembah harta karun transaksi ekonomi! Pilah barang dan jasa akhir domestik dari transaksi transfer, barang bekas, maupun aset finansial.',
+      objectives: [
+        'Membedakan transaksi yang masuk dan tidak masuk perhitungan PDB',
+        'Memahami komponen pengeluaran konsumsi, investasi, belanja pemerintah, dan ekspor'
+      ],
+      score: progress.missions.game1.highScore
+    },
+    {
+      id: 'game2',
+      islandType: 'cookie',
+      areaLabel: 'AREA 2',
+      title: 'Cookie Distribution Village',
+      gameName: 'Simulasi Bagi Kue',
+      status: progress.missions.game2.completed ? 'Completed' : 'Available',
+      desc: 'Desa ramah penuh kue! Eksperimen membagikan 20 token kepada 5 penduduk desa dalam 3 skenario untuk melihat wajah ketimpangan distribusi.',
+      objectives: [
+        'Menganalisis perbedaan distribusi pendapatan merata dan timpang',
+        'Merefleksikan hubungan distribusi pendapatan dengan kesejahteraan masyarakat'
+      ],
+      score: progress.missions.game2.highScore
+    },
+    {
+      id: 'game3',
+      islandType: 'jigsaw',
+      areaLabel: 'AREA 3',
+      title: 'Economic Detective Jungle',
+      gameName: 'Jigsaw Economic Detective',
+      status: progress.missions.game3.completed ? 'Completed' : 'Available',
+      desc: 'Hutan misteri kasus ekonomi! Selidiki 4 faktor penyebab kesenjangan ekonomi melalui metode Jigsaw Kelompok Ahli & Kelompok Asal.',
+      objectives: [
+        'Mengidentifikasi penyebab dan dampak kesenjangan pendidikan, infrastruktur, modal, dan kebijakan',
+        'Menyusun kesimpulan kolaboratif antar-kelompok'
+      ],
+      score: progress.missions.game3.highScore
+    }
+  ];
+
+  const activeMapData = MAP_AREAS.find((a) => a.id === selectedMapArea) || MAP_AREAS[0];
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-[#78C9E8] via-[#BBE8F7] to-[#FFF3D8] text-[#60432F] font-sans selection:bg-[#FFD45A] flex flex-col">
+      {/* Notifikasi Melayang */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#246B45] text-white px-5 py-3.5 rounded-2xl border-[3px] border-[#60432F] shadow-[0_6px_0_#60432F] font-extrabold text-sm flex items-center gap-2 animate-bounce">
+          <Sparkles className="w-5 h-5 text-[#FFD45A] shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TOP NAVIGATION BAR (GAME HUD STYLE)
+         ==================================================================== */}
+      <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3">
+        <nav className="max-w-6xl mx-auto bg-[#FFF3D8]/95 backdrop-blur-md rounded-3xl border-[3px] border-[#60432F] px-4 py-2.5 shadow-[0_6px_0_#60432F] flex flex-wrap items-center justify-between gap-3">
+          {/* Logo ECOQUEST */}
+          <button
+            onClick={() => { sfx.click(); setPage('home'); }}
+            className="flex items-center gap-2.5 text-left group"
+          >
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#79B85A] to-[#246B45] border-2 border-[#60432F] flex items-center justify-center text-[#FFD45A] font-black text-xl shadow-inner group-hover:rotate-6 transition">
+              E
+            </div>
+            <div>
+              <div className="text-lg sm:text-xl font-black tracking-tight text-[#246B45] leading-none">
+                ECO<span className="text-[#F28C45]">QUEST</span>
+              </div>
+              <div className="text-[10px] font-extrabold text-[#60432F]/75 tracking-wider uppercase">
+                Economy Adventure
+              </div>
+            </div>
+          </button>
+
+          {/* Menu Navigasi Tengah */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {[
+              { id: 'home', label: 'Beranda', icon: Home },
+              { id: 'map', label: 'Peta Misi', icon: MapIcon },
+              { id: 'results', label: 'Progres & Lencana', icon: Award }
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = page === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => { sfx.click(); setPage(item.id); }}
+                  className={`px-3 sm:px-4 py-2 rounded-2xl text-xs sm:text-sm font-black flex items-center gap-1.5 border-2 transition ${
+                    isActive
+                      ? 'bg-[#FFD45A] text-[#60432F] border-[#60432F] shadow-[0_3px_0_#60432F]'
+                      : 'bg-white/70 text-[#60432F] border-transparent hover:bg-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* HUD Koin, Level & Tombol Suara */}
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-white border-2 border-[#60432F] text-xs font-black">
+              <Star className="w-4 h-4 text-[#F28C45] fill-[#F28C45]" />
+              <span>Lv.{level}</span>
+            </div>
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#FFD45A] border-2 border-[#60432F] text-xs font-black">
+              <Coins className="w-4 h-4 text-[#60432F]" />
+              <span>{progress.coins}</span>
+            </div>
+            <button
+              onClick={() => setSoundOn((s) => !s)}
+              aria-label="Pengaturan Suara"
+              className="p-2 rounded-2xl bg-white border-2 border-[#60432F] text-[#60432F] hover:bg-[#FFD45A] transition"
+              title={soundOn ? 'Matikan Efek Suara' : 'Nyalakan Efek Suara'}
+            >
+              {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-[#F28C45]" />}
+            </button>
+          </div>
+        </nav>
+      </header>
+
+      {/* ====================================================================
+          KONTEN UTAMA DINAMIS BERDASARKAN HALAMAN
+         ==================================================================== */}
+      <main className="flex-1 pb-12">
+        {/* ------------------------------------------------------------------
+            HALAMAN 1: HOME PAGE — WORLD OF ECOQUEST
+           ------------------------------------------------------------------ */}
+        {page === 'home' && (
+          <div className="max-w-6xl mx-auto px-4 pt-6">
+            {/* Hero World Adventure */}
+            <div className="bg-[#FFF3D8] rounded-[2.5rem] border-4 border-[#60432F] p-6 sm:p-10 shadow-[0_12px_0_#60432F] relative overflow-hidden">
+              {/* Dekorasi Bukit Tropis Latar Belakang */}
+              <div className="absolute -bottom-10 -left-10 w-64 h-36 rounded-full bg-[#79B85A]/25 pointer-events-none" />
+              <div className="absolute -bottom-12 right-10 w-80 h-40 rounded-full bg-[#246B45]/15 pointer-events-none" />
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+                <div className="lg:col-span-7 text-center lg:text-left">
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#246B45] text-white text-xs font-black tracking-wide uppercase mb-4 shadow-sm">
+                    <Sparkles className="w-4 h-4 text-[#FFD45A]" />
+                    Ekonomi SMA Kelas XI • Fase F
+                  </div>
+
+                  <h1 className="text-3xl sm:text-5xl font-black text-[#60432F] leading-tight">
+                    Welcome to the{' '}
+                    <span className="text-[#246B45]">Economy</span>{' '}
+                    <span className="text-[#F28C45]">Adventure!</span>
+                  </h1>
+
+                  <p className="mt-2 text-base sm:text-lg font-extrabold text-[#246B45]">
+                    “Learn Economics. Play the Mission. Save the Economy!”
+                  </p>
+
+                  <p className="mt-3 text-sm sm:text-base text-[#60432F]/85 leading-relaxed max-w-2xl mx-auto lg:mx-0">
+                    Jelajahi dunia pulau tropis bersama <strong>ECO</strong>! Kuasai konsep{' '}
+                    <strong>Pendapatan Nasional (PDB)</strong> dan <strong>Kesenjangan Ekonomi</strong>{' '}
+                    melalui tiga misi petualangan interaktif yang seru.
+                  </p>
+
+                  {/* Tombol Aksi Utama */}
+                  <div className="mt-6 flex flex-wrap items-center justify-center lg:justify-start gap-4">
+                    <button
+                      onClick={() => { sfx.fanfare(); setPage('map'); }}
+                      className="px-7 py-4 rounded-3xl bg-gradient-to-b from-[#FFD45A] to-[#F5B82E] hover:brightness-105 text-[#60432F] font-black text-base sm:text-lg border-[3px] border-[#60432F] shadow-[0_6px_0_#60432F] active:translate-y-1 transition flex items-center gap-2.5"
+                    >
+                      <Play className="w-5 h-5 fill-current" /> START ADVENTURE
+                    </button>
+
+                    <button
+                      onClick={() => { sfx.click(); setPage('map'); }}
+                      className="px-6 py-4 rounded-3xl bg-[#246B45] hover:bg-[#1b5436] text-white font-black text-base border-[3px] border-[#60432F] shadow-[0_6px_0_#60432F] active:translate-y-1 transition flex items-center gap-2"
+                    >
+                      <Compass className="w-5 h-5" /> EXPLORE MISSIONS
+                    </button>
+                  </div>
+
+                  {/* Bar Status Perjalanan Siswa */}
+                  <div className="mt-7 grid grid-cols-3 gap-3 max-w-lg mx-auto lg:mx-0">
+                    <div className="bg-white rounded-2xl border-2 border-[#60432F] p-3 text-center">
+                      <div className="text-[11px] font-extrabold text-[#60432F]/70">MISI SELESAI</div>
+                      <div className="text-xl font-black text-[#246B45]">{completedMissionsCount} / 3</div>
+                    </div>
+                    <div className="bg-white rounded-2xl border-2 border-[#60432F] p-3 text-center">
+                      <div className="text-[11px] font-extrabold text-[#60432F]/70">KOIN ECO</div>
+                      <div className="text-xl font-black text-[#F28C45]">{progress.coins}</div>
+                    </div>
+                    <div className="bg-white rounded-2xl border-2 border-[#60432F] p-3 text-center">
+                      <div className="text-[11px] font-extrabold text-[#60432F]/70">EXP LEVEL</div>
+                      <div className="text-xl font-black text-[#60432F]">Lv.{level} ({progress.exp})</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Maskot ECO & Kartu Sambutan */}
+                <div className="lg:col-span-5 flex flex-col items-center">
+                  <div className="relative bg-gradient-to-b from-[#78C9E8]/45 to-[#79B85A]/35 rounded-[2.5rem] border-[3px] border-[#60432F] p-6 w-full max-w-sm text-center shadow-inner">
+                    <EcoMascot mood="celebrate" size={185} className="mx-auto" />
+                    <div className="mt-3 bg-white rounded-2xl border-2 border-[#60432F] p-3.5 shadow-sm">
+                      <p className="text-xs sm:text-sm font-extrabold text-[#60432F]">
+                        “Halo {playerName}! Tiga pulau ekonomi membutuhkan bantuanmu. Ayo mulai petualangan!”
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Pratinjau Peta Dunia 3 Area Permainan */}
+            <div className="mt-10">
+              <div className="flex items-center justify-between mb-4 px-1">
+                <h2 className="text-2xl font-black text-[#60432F] flex items-center gap-2">
+                  <MapIcon className="w-6 h-6 text-[#246B45]" /> Peta Dunia ECOQUEST
+                </h2>
+                <button
+                  onClick={() => { sfx.click(); setPage('map'); }}
+                  className="text-sm font-black text-[#246B45] hover:underline flex items-center gap-1"
+                >
+                  Buka Peta Lengkap <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {MAP_AREAS.map((area) => (
+                  <div
+                    key={area.id}
+                    onClick={() => {
+                      sfx.click();
+                      setSelectedMapArea(area.id);
+                      setPage('map');
+                    }}
+                    className="cursor-pointer bg-[#FFF3D8] rounded-[2rem] border-4 border-[#60432F] p-5 shadow-[0_8px_0_#60432F] hover:-translate-y-1.5 transition group"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="px-3 py-1 rounded-full bg-[#246B45] text-white text-xs font-black">
+                        {area.areaLabel}
+                      </span>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-black border-2 border-[#60432F] ${
+                          area.status === 'Completed'
+                            ? 'bg-[#FFD45A] text-[#60432F]'
+                            : 'bg-white text-[#246B45]'
+                        }`}
+                      >
+                        {area.status === 'Completed' ? 'Completed ✓' : 'Available'}
+                      </span>
+                    </div>
+
+                    <FloatingIslandArt
+                      type={area.islandType}
+                      completed={area.status === 'Completed'}
+                    />
+
+                    <h3 className="text-xl font-black text-[#60432F] group-hover:text-[#246B45] transition">
+                      {area.title}
+                    </h3>
+                    <p className="text-xs font-extrabold text-[#F28C45] mb-2">
+                      Misi: {area.gameName}
+                    </p>
+                    <p className="text-xs text-[#60432F]/80 line-clamp-2">{area.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------
+            HALAMAN 2: MISSION MAP INTERAKTIF
+           ------------------------------------------------------------------ */}
+        {page === 'map' && (
+          <div className="max-w-6xl mx-auto px-4 pt-6">
+            <div className="bg-[#FFF3D8] rounded-[2.5rem] border-4 border-[#60432F] p-6 sm:p-8 shadow-[0_10px_0_#60432F]">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <div>
+                  <span className="text-xs font-black uppercase tracking-wider text-[#246B45]">
+                    Peta Petualangan Pulau Tropis
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-black text-[#60432F]">
+                    Pilih Lokasi Misi Ekonomi
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-extrabold">
+                  <span className="px-3 py-1 rounded-full bg-white border-2 border-[#60432F] text-[#246B45]">
+                    ● Available
+                  </span>
+                  <span className="px-3 py-1 rounded-full bg-[#FFD45A] border-2 border-[#60432F] text-[#60432F]">
+                    ✓ Completed
+                  </span>
+                </div>
+              </div>
+
+              {/* Tiga Pulau Interaktif */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-7">
+                {MAP_AREAS.map((area) => {
+                  const isSelected = area.id === selectedMapArea;
+                  return (
+                    <button
+                      key={area.id}
+                      onClick={() => { sfx.click(); setSelectedMapArea(area.id); }}
+                      className={`rounded-3xl border-[3px] border-[#60432F] p-4 text-left transition ${
+                        isSelected
+                          ? 'bg-[#FFD45A] shadow-[0_6px_0_#60432F] -translate-y-1'
+                          : 'bg-white hover:bg-[#FFF9EB]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-black text-[#246B45]">{area.areaLabel}</span>
+                        <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#FFF3D8] border border-[#60432F]">
+                          {area.status}
+                        </span>
+                      </div>
+                      <FloatingIslandArt
+                        type={area.islandType}
+                        completed={area.status === 'Completed'}
+                      />
+                      <div className="font-black text-lg text-[#60432F]">{area.title}</div>
+                      <div className="text-xs font-bold text-[#60432F]/75">{area.gameName}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Panel Detail Misi Terpilih & Tombol PLAY MISSION */}
+              <div className="bg-white rounded-3xl border-[3px] border-[#60432F] p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-8">
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <span className="px-3 py-1 rounded-full bg-[#F28C45] text-white text-xs font-black">
+                      {activeMapData.areaLabel} • {activeMapData.title}
+                    </span>
+                    <span className="px-3 py-1 rounded-full bg-[#E8F6EC] text-[#246B45] text-xs font-black">
+                      Skor Tertinggi: {activeMapData.score}
+                    </span>
+                  </div>
+
+                  <h3 className="text-2xl font-black text-[#60432F] mb-2">
+                    {activeMapData.gameName}
+                  </h3>
+                  <p className="text-sm text-[#60432F]/85 leading-relaxed mb-4">
+                    {activeMapData.desc}
+                  </p>
+
+                  <div className="bg-[#FFF3D8]/70 rounded-2xl p-4 border border-[#60432F]/20">
+                    <div className="text-xs font-black text-[#246B45] uppercase mb-1.5">
+                      Tujuan Pembelajaran:
+                    </div>
+                    <ul className="text-xs sm:text-sm text-[#60432F] space-y-1 list-disc pl-5 font-semibold">
+                      {activeMapData.objectives.map((obj, idx) => (
+                        <li key={idx}>{obj}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4 flex flex-col items-center text-center bg-[#FFF3D8]/60 rounded-3xl p-5 border-2 border-[#60432F]/20">
+                  <EcoMascot mood="hint" size={115} />
+                  <button
+                    onClick={() => { sfx.fanfare(); setPage(activeMapData.id); }}
+                    className="mt-4 w-full py-4 px-6 rounded-2xl bg-gradient-to-b from-[#79B85A] to-[#246B45] hover:brightness-105 text-white font-black text-base border-[3px] border-[#60432F] shadow-[0_5px_0_#60432F] active:translate-y-1 transition flex items-center justify-center gap-2"
+                  >
+                    <Play className="w-5 h-5 fill-current" /> PLAY MISSION
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------------
+            HALAMAN 3, 4, 5: TIGA GAME EDUKASI UTAMA
+           ------------------------------------------------------------------ */}
+        {page === 'game1' && (
+          <Game1PDB
+            onComplete={handleGame1Complete}
+            onBack={() => setPage('map')}
+          />
+        )}
+
+        {page === 'game2' && (
+          <Game2CookieSim
+            onComplete={handleGame2Complete}
+            onBack={() => setPage('map')}
+          />
+        )}
+
+        {page === 'game3' && (
+          <Game3Jigsaw
+            onComplete={handleGame3Complete}
+            onBack={() => setPage('map')}
+          />
+        )}
+
+        {/* ------------------------------------------------------------------
+            HALAMAN 6: HASIL, LENCANA PENCAPAIAN & REFLEKSI PEMBELAJARAN
+           ------------------------------------------------------------------ */}
+        {page === 'results' && (
+          <div className="max-w-5xl mx-auto px-4 pt-6">
+            <div className="bg-[#FFF3D8] rounded-[2.5rem] border-4 border-[#60432F] p-6 sm:p-8 shadow-[0_10px_0_#60432F]">
+              {/* Profil Penjelajah */}
+              <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-6 border-b-2 border-[#60432F]/20">
+                <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
+                  <EcoMascot mood={completedMissionsCount === 3 ? 'celebrate' : 'happy'} size={130} />
+                  <div>
+                    <span className="inline-block px-3 py-1 rounded-full bg-[#246B45] text-white text-xs font-black uppercase mb-1">
+                      Paspor Petualang ECOQUEST
+                    </span>
+
+                    {isEditingName ? (
+                      <div className="flex items-center gap-2 mt-1">
+                        <input
+                          type="text"
+                          value={playerName}
+                          onChange={(e) => setPlayerName(e.target.value)}
+                          className="px-3 py-1.5 rounded-xl border-2 border-[#60432F] bg-white font-black text-[#60432F]"
+                        />
+                        <button
+                          onClick={() => {
+                            setIsEditingName(false);
+                            saveProgressToCloud(progress, playerName);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#246B45] text-white text-xs font-black"
+                        >
+                          Simpan
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-center sm:justify-start gap-2">
+                        <h2 className="text-2xl sm:text-3xl font-black text-[#60432F]">
+                          {playerName}
+                        </h2>
+                        <button
+                          onClick={() => setIsEditingName(true)}
+                          className="text-xs font-extrabold underline text-[#F28C45]"
+                        >
+                          Ubah Nama
+                        </button>
+                      </div>
+                    )}
+
+                    <p className="text-xs sm:text-sm font-bold text-[#60432F]/80 mt-1">
+                      Level {level} • {progress.exp} EXP • {progress.coins} Koin ECO •{' '}
+                      {completedMissionsCount}/3 Misi Tuntas
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border-[3px] border-[#60432F] px-6 py-4 text-center shadow-[0_5px_0_#60432F]">
+                  <div className="text-xs font-black text-[#60432F]/70 uppercase">Total Skor Gabungan</div>
+                  <div className="text-4xl font-black text-[#246B45]">{totalScore}</div>
+                </div>
+              </div>
+
+              {/* Rincian Skor Tiap Misi */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 my-6">
+                <div className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5">
+                  <div className="text-xs font-black text-[#246B45]">MISI 1 • PDB TREASURE VALLEY</div>
+                  <div className="text-lg font-black text-[#60432F] mt-0.5">Masuk PDB atau Tidak?</div>
+                  <div className="mt-3 flex items-center justify-between">
+                    <span className="text-2xl font-black text-[#F28C45]">{progress.missions.game1.highScore} Poin</span>
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-black ${progress.missions.game1.completed ? 'bg-[#E8F6EC] text-[#246B45]' : 'bg-gray-100 text-gray-500'}`}>
+                      {progress.missions.game1.completed ? 'Selesai ✓' : 'Belum Selesai'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5">
+                  <div className="text-xs font-black text-[#F28C45]">MISI 2 • COOKIE VILLAGE</div>
+                  <div className="text-lg font-black text-[#60432F] mt-0.5">Simulasi Bagi Kue</div>
+                  <div className="mt-3 flex items-center justify-between">
+                    <span className="text-2xl font-black text-[#F28C45]">{progress.missions.game2.highScore} Poin</span>
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-black ${progress.missions.game2.completed ? 'bg-[#E8F6EC] text-[#246B45]' : 'bg-gray-100 text-gray-500'}`}>
+                      {progress.missions.game2.completed ? 'Selesai ✓' : 'Belum Selesai'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5">
+                  <div className="text-xs font-black text-[#0284C7]">MISI 3 • DETECTIVE JUNGLE</div>
+                  <div className="text-lg font-black text-[#60432F] mt-0.5">Jigsaw Economic Detective</div>
+                  <div className="mt-3 flex items-center justify-between">
+                    <span className="text-2xl font-black text-[#F28C45]">{progress.missions.game3.highScore} Poin</span>
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-black ${progress.missions.game3.completed ? 'bg-[#E8F6EC] text-[#246B45]' : 'bg-gray-100 text-gray-500'}`}>
+                      {progress.missions.game3.solvedCases?.length || 0}/4 Kasus
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Koleksi Lencana Achievement */}
+              <div className="mb-6">
+                <h3 className="text-lg font-black text-[#60432F] mb-3 flex items-center gap-2">
+                  <Trophy className="w-5 h-5 text-[#F28C45]" /> Lencana Pencapaian (Achievements)
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {BADGES_CONFIG.map((b) => {
+                    const unlocked = progress.badges.includes(b.id);
+                    const Icon = b.icon;
+                    return (
+                      <div
+                        key={b.id}
+                        className={`p-4 rounded-2xl border-[3px] transition ${
+                          unlocked
+                            ? 'bg-white border-[#60432F] shadow-[0_4px_0_#60432F]'
+                            : 'bg-white/50 border-[#60432F]/25 opacity-60'
+                        }`}
+                      >
+                        <div
+                          className="w-11 h-11 rounded-2xl flex items-center justify-center mb-2 border-2 border-[#60432F]"
+                          style={{ backgroundColor: unlocked ? b.bg : '#E5E7EB' }}
+                        >
+                          <Icon className="w-6 h-6" style={{ color: unlocked ? b.color : '#6B7280' }} />
+                        </div>
+                        <div className="font-black text-sm text-[#60432F]">{b.name}</div>
+                        <div className="text-xs text-[#60432F]/75 mt-0.5">{b.desc}</div>
+                        <div className="mt-2 text-[11px] font-black uppercase text-[#246B45]">
+                          {unlocked ? '★ Terbuka' : '🔒 Terkunci'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ringkasan Konsep Ekonomi yang Dipelajari */}
+              <div className="bg-white rounded-3xl border-[3px] border-[#60432F] p-5 mb-6">
+                <h3 className="text-lg font-black text-[#60432F] mb-2 flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-[#246B45]" /> Rangkuman Materi Ekonomi Fase F
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm text-[#60432F]/90">
+                  <div className="p-3.5 rounded-2xl bg-[#E8F6EC]">
+                    <p className="font-black text-[#246B45] mb-1">1. Pendapatan Nasional (PDB)</p>
+                    <p>
+                      PDB mengukur total nilai pasar barang dan jasa akhir yang dihasilkan di dalam wilayah domestik suatu negara. Transaksi transfer, barang bekas, aset finansial, dan barang antara tidak dihitung terpisah.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#FFF0E5]">
+                    <p className="font-black text-[#F28C45] mb-1">2. Distribusi & Kesenjangan</p>
+                    <p>
+                      Pertumbuhan kekayaan agregat yang tinggi belum menjamin kesejahteraan merata apabila distribusi pendapatan terkonsentrasi pada sebagian kecil kelompok masyarakat.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#E6F5FC]">
+                    <p className="font-black text-[#0284C7] mb-1">3. Akar Penyebab Kesenjangan</p>
+                    <p>
+                      Kesenjangan ekonomi dipengaruhi oleh ketimpangan kualitas SDM/pendidikan, infrastruktur wilayah, akses permodalan UMKM, serta kebijakan fiskal dan struktur pasar.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Tombol Navigasi Bawah */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  onClick={handleResetProgress}
+                  className="px-4 py-3 rounded-2xl bg-white hover:bg-[#FFF0E5] text-[#60432F] font-extrabold text-sm border-2 border-[#60432F] flex items-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" /> PLAY AGAIN (Reset Progres)
+                </button>
+
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    onClick={() => { sfx.click(); setPage('map'); }}
+                    className="px-6 py-3 rounded-2xl bg-[#FFD45A] hover:bg-[#ffc82e] text-[#60432F] font-black border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] flex items-center gap-2"
+                  >
+                    <MapIcon className="w-4 h-4" /> BACK TO MAP
+                  </button>
+                  <button
+                    onClick={() => { sfx.click(); setPage('home'); }}
+                    className="px-6 py-3 rounded-2xl bg-[#246B45] text-white font-black border-[3px] border-[#60432F] shadow-[0_4px_0_#60432F] flex items-center gap-2"
+                  >
+                    <Home className="w-4 h-4" /> BERANDA UTAMA
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
